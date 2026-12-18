@@ -23,12 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import api_client, config, phpinstaller, phpserver, ptyshell, runner, workspace
+import api_client, background_agent, config, phpinstaller, phpserver, ptyshell, runner, workspace
 
 APP_DIR = config.APP_DIR
 STATIC_DIR = APP_DIR
 EXPORT_DIR = os.path.join(APP_DIR, "exports")
-VERSION = "2.0.0-mobile"
+VERSION = "3.0.0-ai-background"
 
 _LONE_SURROGATE_RE = re.compile(u"[\ud800-\udfff]")
 
@@ -284,6 +284,11 @@ class Handler(BaseHTTPRequestHandler):
             rel = (query.get("path") or [""])[0]
             return self._json({"ok": True, **workspace.read_file(rel)})
 
+        if path == "/api/agent/job":
+            jid = (query.get("id") or [""])[0]
+            job = background_agent.get(jid)
+            return self._json({"ok": True, "job": job} if job else {"ok": False, "error": "Khong tim thay job"}, 200 if job else 404)
+
         if path == "/api/project-context":
             rel = (query.get("path") or [""])[0]
             budget = (query.get("budget") or ["400000"])[0]
@@ -354,6 +359,17 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- API POST ----------
     def _api_post(self, path, data):
         cfg = config.load()
+
+        if path == "/api/agent/start":
+            try:
+                job = background_agent.start(data)
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, "job": job})
+
+        if path == "/api/agent/stop":
+            jid = str(data.get("id") or "")
+            return self._json({"ok": background_agent.cancel(jid)})
 
         if path == "/api/settings":
             patch = {}

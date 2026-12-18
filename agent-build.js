@@ -413,204 +413,87 @@
     }, 7000);
   }
 
+  let activeJobId = null;
+  let pollTimer = null;
+  let lastLogCount = 0;
+
+  async function pollBuildJob(id, project, restore) {
+    if (pollTimer) clearTimeout(pollTimer);
+    try {
+      const r = await api("/api/agent/job?id=" + encodeURIComponent(id));
+      const job = r.job;
+      if (!job) throw new Error("Khong tim thay tien trinh AI");
+      const statusText = job.phase || job.status || "Dang chay";
+      setStatus("" + statusText + (job.round ? " · vong " + job.round + "/" + job.max_rounds : ""), job.status === "error" ? "err" : (job.done ? "ok" : ""));
+      const logs = job.log || [];
+      if (!restore && logs.length > lastLogCount) {
+        logs.slice(lastLogCount).forEach((item) => addPlain("bot", "<p>" + esc(item.text || "") + "</p>"));
+      }
+      lastLogCount = logs.length;
+      if (job.done || ["completed", "error", "cancelled"].includes(job.status)) {
+        localStorage.removeItem("coderx_agent_job");
+        activeJobId = null; running = false;
+        if (App().switchProject) await App().switchProject(project || job.project);
+        if (App().refreshTree) await App().refreshTree();
+        const files = job.written_files || [];
+        if (files.length && App().openFile) {
+          const prefer = ["index.html", "readme.md", "main.py", "app.py", "index.php"];
+          let pick = null;
+          for (const want of prefer) { pick = files.find((p) => p.toLowerCase().endsWith("/" + want) || p.toLowerCase() === want); if (pick) break; }
+          if (!pick) pick = files[0];
+          try { await App().openFile(pick); } catch (_) {}
+        }
+        if (job.status === "error" || job.status === "interrupted") {
+          addPlain("bot", '<p class="bad">AI gap loi / bi gian doan: ' + esc(job.error || "Khong ro loi") + '</p>');
+          setStatus("bi gian doan", "err");
+          toast("Tien trinh AI bi gian doan", "bad");
+        } else if (job.status === "cancelled") {
+          setStatus("da dung", "err"); toast("Da dung AI agent", "warn");
+        } else {
+          setStatus("hoan tat · " + files.length + " file", "ok");
+          toast("AI da tao xong website · " + files.length + " file", "ok");
+        }
+        hideStatusLater();
+        return;
+      }
+      pollTimer = setTimeout(() => pollBuildJob(id, project, false), 2200);
+    } catch (e) {
+      setStatus("mat ket noi · dang thu lai", "err");
+      pollTimer = setTimeout(() => pollBuildJob(id, project, false), 5000);
+    }
+  }
+
   async function startBuild() {
-    if (running) {
-      toast("AI dang tao du an roi, cho xong hoac bam Dung", "warn");
-      return;
-    }
-    const promptText = ($("#aiProjPrompt").value || "").trim();
-    if (!promptText) {
-      toast("Hay mo ta du an ban muon tao truoc da", "warn");
-      return;
-    }
+    if (running) return toast("AI dang tao website. Qua trinh chay tren may chu, dong trinh duyet cung khong dung.", "warn");
+    const promptText = ( $("#aiProjPrompt").value || "" ).trim();
+    if (!promptText) return toast("Hay mo ta website ban muon tao", "warn");
     const intoCurrent = !!$("#aiProjIntoCurrent").checked;
-    const wantedName = ($("#aiProjName").value || "").trim();
-
-    // chot lai danh sach anh mau / file ngoai da dinh kem truoc khi dong modal -
-    // chi dung cho DUNG 1 lan (vong dau tien) cua luot tao du an nay.
-    const imagesToSend = buildAttachedImages.slice();
-    const filesToSend = buildAttachedFiles.slice();
-    buildAttachedImages = [];
-    buildAttachedFiles = [];
-    renderBuildAttachBar();
-
+    const wantedName = $("#aiProjName").value.trim();
+    const images = buildAttachedImages.slice();
+    const files = buildAttachedFiles.slice();
+    buildAttachedImages = []; buildAttachedFiles = []; renderBuildAttachBar();
     $("#aiProjectModal").hidden = true;
-
     let project;
     try {
-      if (intoCurrent) {
-        project = currentProject();
-      } else {
-        project = await pickProjectName(wantedName, promptText);
-        await api("/api/project", { name: project });
-      }
+      project = intoCurrent ? currentProject() : await pickProjectName(wantedName, promptText);
+      await api("/api/project", { name: project });
+      if (App().switchProject) await App().switchProject(project);
+      const started = await api("/api/agent/start", { project, prompt: promptText, images, files });
+      activeJobId = started.job.id;
+      localStorage.setItem("coderx_agent_job", JSON.stringify({ id: activeJobId, project }));
+      running = true; aborted = false; lastLogCount = 0;
+      addPlain("user", "<p>" + esc(promptText) + "</p>" + (images.length ? "<p>📷 Da gui " + images.length + " anh de AI phan tich.</p>" : "") + (files.length ? "<p>📎 Da gui " + files.length + " tai lieu.</p>" : ""));
+      addPlain("bot", "<p>✨ <b>AI dang tao website tren may chu.</b> Du an: <code>" + esc(project) + "</code>. Ban co the dong tab/thoat trinh duyet; tien trinh van tiep tuc khi may chu con hoat dong. Mo lai trang de xem tien do.</p>");
+      setStatus("dang khoi dong AI agent...", "");
+      pollBuildJob(activeJobId, project, false);
     } catch (e) {
-      toast("Khong tao duoc du an: " + e.message, "bad");
-      return;
+      running = false; toast("Khong khoi dong duoc AI: " + e.message, "bad");
     }
-
-    if (!intoCurrent && App().switchProject) {
-      try { await App().switchProject(project); } catch (e) { /* bo qua, van tiep tuc build */ }
-    }
-
-    running = true;
-    aborted = false;
-    setStatus("vong 1/" + MAX_ITER + " - dang thiet ke...", "");
-
-    // ghep noi dung cac file ngoai da dinh kem truoc prompt, de AI doc truoc
-    // khi tu thiet ke (vd file spec, du lieu mau, tai lieu...)
-    let promptWithFiles = promptText;
-    if (filesToSend.length) {
-      const blocks = filesToSend.map((f) => "File `" + f.name + "`:\n```\n" + f.content + "\n```").join("\n\n");
-      promptWithFiles = blocks + "\n\n" + promptWithFiles;
-    }
-    // neu co anh mau giao dien, dong goi thanh noi dung da phuong tien (text + anh)
-    // giong cach khung chat chinh (app.js) da gui anh demo cho AI
-    const firstContent = imagesToSend.length
-      ? [{ type: "text", text: promptWithFiles }].concat(
-          imagesToSend.map((im) => ({ type: "image_url", image_url: { url: im.dataUrl } })))
-      : promptWithFiles;
-
-    const attachNote = (filesToSend.length ? "\n\n&#128194; Dinh kem " + filesToSend.length + " file: " +
-      esc(filesToSend.map((f) => f.name).join(", ")) : "") +
-      (imagesToSend.length ? "\n\n&#128247; Dinh kem " + imagesToSend.length + " anh mau" : "");
-    const imagesHtml = imagesToSend.length
-      ? '<div class="msg-images">' + imagesToSend.map((im) => '<img src="' + im.dataUrl + '" alt="">').join("") + "</div>"
-      : "";
-    addPlain("user", imagesHtml + "<p>" + esc(promptText).replace(/\n/g, "<br>") + attachNote + "</p>");
-    addPlain("bot",
-      "<p>&#10024; <b>AI tu tao du an bat dau</b> - du an: <code>" + esc(project) + "</code>. " +
-      "Toi da " + MAX_ITER + " vong, AI se tu thiet ke va tu viet hoan chinh tung file.</p>");
-
-    let settings = null;
-    try {
-      const st = await api("/api/state");
-      settings = st.settings;
-    } catch (e) { /* van tiep tuc voi model mac dinh cua server */ }
-    const useStream = !settings || settings.stream !== false;
-
-    const messages = [{ role: "user", content: firstContent }];
-    const createdFiles = [];
-    let finished = false;
-
-    for (let i = 1; i <= MAX_ITER; i++) {
-      if (aborted) {
-        addPlain("bot", '<p class="dim">&#9208; Da dung tao du an theo yeu cau.</p>');
-        setStatus("da dung", "err");
-        break;
-      }
-      setStatus("vong " + i + "/" + MAX_ITER + " - dang hoi AI...", "");
-
-      let replyText;
-      try {
-        replyText = await chatComplete(messages, {
-          model: settings ? settings.model : undefined,
-          system_prompt: systemPrompt(project),
-          stream: useStream,
-        }, (len) => {
-          // cap nhat SONG trong luc AI dang viet - truoc day dung stream:false nen
-          // dong trang thai dung yen "dang hoi AI..." hang chuc giay lien, nhin
-          // giong app bi treo; gio nhay so ky tu moi lan nhan duoc delta.
-          setStatus("vong " + i + "/" + MAX_ITER + " - AI dang viet... (" + len + " ky tu)", "");
-        });
-      } catch (e) {
-        addPlain("bot", '<p class="bad">&#10008; Goi AI loi: ' + esc(e.message) + "</p>");
-        setStatus("loi goi AI", "err");
-        break;
-      }
-
-      messages.push({ role: "assistant", content: replyText });
-      const blocks = extractFileBlocks(replyText);
-
-      if (!blocks.length) {
-        // khong con khoi code nao -> coi nhu AI da bao xong (hoac tra loi tu do)
-        addAiReply(replyText || "(AI khong tra ve noi dung)");
-        finished = true;
-        break;
-      }
-
-      addPlain("bot",
-        "<p>&#128230; <b>Vong " + i + "</b> - dang ghi " + blocks.length + " file: " +
-        esc(blocks.map((b) => b.path).join(", ")) + "</p>");
-
-      try {
-        const wr = await api("/api/files-batch", { files: blocks.map((b) => ({ path: b.path, content: b.code })) });
-        if (wr.errors && wr.errors.length) {
-          addPlain("bot", '<p class="bad">Ghi file loi: ' +
-            esc(wr.errors.map((e) => e.path + ": " + e.error).join("; ")) + "</p>");
-        }
-        const okPaths = blocks.map((b) => b.path).filter((p) => !(wr.errors || []).some((e) => e.path === p));
-        if (App().afterFilesWritten) await App().afterFilesWritten(okPaths);
-        else if (App().refreshTree) await App().refreshTree();
-        okPaths.forEach((p) => { if (!createdFiles.includes(p)) createdFiles.push(p); });
-      } catch (e) {
-        addPlain("bot", '<p class="bad">Ghi file loi: ' + esc(e.message) + "</p>");
-        setStatus("loi ghi file", "err");
-        break;
-      }
-
-      // QUAN TRONG: file da duoc GHI ra dia roi, AI khong can nhin lai toan bo
-      // noi dung raw cua no trong lich su hoi thoai cac vong sau nua. Neu giu
-      // nguyen ca khoi code day du trong "messages", ngu canh gui len API se
-      // PHINH TO dan qua tung vong (vong sau gui lai ca noi dung vong truoc +
-      // vong truoc nua...), som vuot qua gioi han token cua model, khien cau
-      // tra loi cang luc cang bi CAT NGAN - va vi the AI se KHONG BAO GIO viet
-      // xong duoc, cu bi yeu cau "viet tiep"/"viet lai" vo han. Thay the bang
-      // 1 dong tom tat ngan de giu ngu canh gon, on dinh qua moi vong.
-      messages[messages.length - 1] = {
-        role: "assistant",
-        content: "(Da viet " + blocks.length + " file: " + blocks.map((b) => b.path).join(", ") + ")",
-      };
-
-      setStatus("vong " + i + "/" + MAX_ITER + " - da co " + createdFiles.length + " file", "");
-
-      if (createdFiles.length >= MAX_FILES_SAFETY) {
-        addPlain("bot", "<p>&#9208; Da tao " + createdFiles.length + " file, dung lai de an toan. " +
-          "Ban co the bam lai AI tao du an (chon \"Tao ngay trong du an hien tai\") de lam tiep.</p>");
-        setStatus("dung - qua nhieu file", "err");
-        break;
-      }
-
-      if (i === MAX_ITER) {
-        addPlain("bot", "<p>&#9208; Dung vi da het " + MAX_ITER + " vong. Da tao " + createdFiles.length +
-          " file. Neu du an chua xong, ban co the bam lai AI tao du an, chon \"Tao ngay trong du an hien tai\" " +
-          "de AI lam tiep cac file con thieu.</p>");
-        setStatus("dung - het vong", "err");
-        break;
-      }
-
-      messages.push({
-        role: "user",
-        content: "He thong da ghi xong " + blocks.length + " file ban vua dua ra. Danh sach TOAN BO file " +
-          "da co trong du an tinh den luc nay (" + createdFiles.length + " file): " + createdFiles.join(", ") +
-          ".\nNeu du an DA HOAN CHINH, tra loi VAN BAN THUONG bat dau bang 'XONG:' (khong dua khoi code nao " +
-          "nua). Neu CHUA xong, hay dua tiep cac khoi code cho nhung file con thieu (dung lap lai file da co).",
-      });
-    }
-
-    if (finished) setStatus("xong", "ok");
-    running = false;
-    hideStatusLater();
-
-    // tu mo 1 file "cua ngo" cho nguoi dung xem ngay ket qua
-    if (createdFiles.length && App().openFile) {
-      const prefer = ["index.html", "readme.md", "main.py", "app.py", "main.js", "index.js", "index.php"];
-      let pick = null;
-      for (const want of prefer) {
-        pick = createdFiles.find((p) => p.toLowerCase().endsWith("/" + want) || p.toLowerCase() === want);
-        if (pick) break;
-      }
-      if (!pick) pick = createdFiles[0];
-      try { await App().openFile(pick); } catch (e) { /* bo qua */ }
-    }
-
-    toast(finished ? "AI da tao xong du an (" + createdFiles.length + " file)" : "AI tao du an da dung", finished ? "ok" : "warn");
   }
 
   function stopBuild() {
-    if (!running) return;
-    aborted = true;
-    toast("Dang dung sau khi AI tra loi xong vong hien tai...", "");
+    if (!activeJobId) return;
+    api("/api/agent/stop", { id: activeJobId }).then(() => toast("Da gui yeu cau dung agent", "warn")).catch((e) => toast(e.message, "bad"));
   }
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -630,6 +513,15 @@
     if (imgInput) imgInput.onchange = (e) => { addBuildImages(e.target.files); e.target.value = ""; };
     const fileInput = $("#aiProjFileInput");
     if (fileInput) fileInput.onchange = (e) => { addBuildFiles(e.target.files); e.target.value = ""; };
+    // Khoi phuc job AI dang chay sau khi nguoi dung dong tab/mo lai trang.
+    try {
+      const saved = JSON.parse(localStorage.getItem("coderx_agent_job") || "null");
+      if (saved && saved.id) {
+        activeJobId = saved.id; running = true;
+        addPlain("bot", "<p>🔄 Dang ket noi lai tien trinh AI tren may chu cho du an <b>" + esc(saved.project || "") + "</b>...</p>");
+        pollBuildJob(saved.id, saved.project, true);
+      }
+    } catch (_) {}
 
     const nameInput = $("#aiProjName");
     const promptInput = $("#aiProjPrompt");

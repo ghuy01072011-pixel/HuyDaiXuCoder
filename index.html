@@ -384,9 +384,7 @@
         <button class="mini" data-close>✕</button>
       </div>
       <div class="modal-body">
-        <p class="hint">Mo ta y tuong du an ban muon co - AI se tu chon ngon ngu/cong nghe phu hop (neu ban
-          khong noi ro), tu thiet ke cau truc nhieu file va tu viet HOAN CHINH code cho tung file, lap lai
-          nhieu luot cho den khi xong ca du an.</p>
+        <p class="hint">Mo ta y tuong - AI tu thiet ke website nhieu file, tao cau truc thu muc va ghi code truc tiep vao Files. Co the gui anh mau de AI phan tich. Tac vu chay tren may chu nen dong tab van tiep tuc khi server con hoat dong.</p>
         <label class="field">
           <span>Ten du an <em>(bo trong de AI tu dat ten)</em></span>
           <input id="aiProjName" placeholder="vd: todo-app, blog-php, game-ran-san-moi...">
@@ -413,6 +411,20 @@
         <button class="btn ghost" data-close>Huy</button>
         <button class="btn primary" id="btnAiProjectGo">&#10024; Bat dau tao</button>
       </div>
+    </div>
+  </div>
+
+  <div class="preview-mask" id="previewModal" hidden>
+    <div class="preview-window">
+      <div class="preview-head">
+        <b>Website Preview</b>
+        <div class="preview-actions">
+          <button class="mini" id="btnPreviewReload" type="button">&#8635; Tai lai</button>
+          <button class="mini" id="btnPreviewExternal" type="button">&#8599; Tab moi</button>
+          <button class="mini danger" id="btnPreviewClose" type="button">&#10005; Dong</button>
+        </div>
+      </div>
+      <iframe id="previewFrame" title="Website preview" sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups" src="about:blank"></iframe>
     </div>
   </div>
 

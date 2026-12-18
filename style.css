@@ -686,3 +686,12 @@ body[data-mobile-panel="chat"] .chat{display:flex!important}
 }
 @media(max-width:390px){.brand-txt b{font-size:12px}.model-btn{max-width:115px}#modelName{max-width:56px}
 .chat-head-actions #btnAttachProject,.chat-head-actions #btnAttachExternal{display:none}}
+
+
+/* In-app responsive website preview */
+.preview-mask{position:fixed;inset:0;z-index:150;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:18px}
+.preview-mask[hidden]{display:none!important}
+.preview-window{width:min(1200px,100%);height:min(900px,94dvh);background:#111820;border:1px solid #344252;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 24px 80px rgba(0,0,0,.55)}
+.preview-head{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border-bottom:1px solid #2b3541;color:#e7edf5}
+.preview-actions{display:flex;gap:6px}.preview-window iframe{border:0;background:#fff;width:100%;height:100%;flex:1}
+@media(max-width:760px){.preview-mask{padding:0}.preview-window{width:100%;height:100dvh;max-height:100dvh;border:0;border-radius:0}.preview-head{height:50px;flex-basis:50px;padding:0 8px}.preview-actions .mini{padding:0 7px;font-size:11px}}

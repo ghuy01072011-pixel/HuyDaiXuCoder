@@ -642,29 +642,21 @@
     return anyHtml;
   }
 
-  function runWeb() {
+  async function runWeb() {
     let target = null;
     if (state.active && /\.(html?)$/i.test(state.active)) target = state.active;
     if (!target) target = findHtmlInTree(state.tree, true);
-    if (!target) {
-      toast("Du an nay chua co file .html nao de chay web", "warn");
-      return;
-    }
+    if (!target) { toast("Du an nay chua co file .html nao de preview", "warn"); return; }
     if (state.dirty[target]) {
       const t = state.tabs.find((x) => x.path === target);
-      if (t) api("/api/file", { path: target, content: t.content }).catch(() => {});
+      if (t) { try { await api("/api/file", { path: target, content: t.content }); state.dirty[target] = false; } catch (e) { toast("Khong luu duoc file truoc preview: " + e.message, "bad"); return; } }
     }
-    // Moi du an mo preview tren 1 subdomain *.localhost rieng (vd
-    // "demo.localhost:8688") thay vi dung chung "localhost:8688" voi chinh
-    // Studio va voi MOI du an khac. Trinh duyet coi nguon (origin) khac nhau
-    // la 2 "ngan" luu tru hoan toan tach biet (localStorage/IndexedDB/cookie),
-    // nen du an nay se khong con doc/ghi nham du lieu cu cua du an khac (hay
-    // cua lan chay truoc) nua. Chay lai CUNG 1 du an van vao dung subdomain
-    // do nen du lieu cua rieng no van duoc giu nguyen giua cac lan chay.
-    const slug = (state.project || "default").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "default";
-    const previewOrigin = location.protocol + "//" + slug + ".localhost" + (location.port ? ":" + location.port : "");
-    window.open(previewOrigin + "/preview/" + target.split("/").map(encodeURIComponent).join("/"), "_blank");
-    toast("Da mo preview that (rieng du lieu cho du an " + slug + "): " + target, "ok");
+    const url = "/preview/" + target.split("/").map(encodeURIComponent).join("/") + "?v=" + Date.now();
+    const frame = document.getElementById("previewFrame");
+    const modal = document.getElementById("previewModal");
+    if (frame && modal) { frame.src = url; modal.hidden = false; }
+    else window.open(url, "_blank", "noopener");
+    toast("Dang preview: " + target, "ok");
   }
 
   /* ---------------- danh muc (category) ---------------- */
@@ -2255,6 +2247,12 @@
     };
     $("#projectChip").onclick = openProjectsModal;
     $("#btnRunWeb").onclick = runWeb;
+    const previewClose = document.getElementById("btnPreviewClose");
+    if (previewClose) previewClose.onclick = () => { const m = document.getElementById("previewModal"); const f = document.getElementById("previewFrame"); if (m) m.hidden = true; if (f) f.src = "about:blank"; };
+    const previewReload = document.getElementById("btnPreviewReload");
+    if (previewReload) previewReload.onclick = () => { const f = document.getElementById("previewFrame"); if (f && f.contentWindow) f.contentWindow.location.reload(); };
+    const previewExternal = document.getElementById("btnPreviewExternal");
+    if (previewExternal) previewExternal.onclick = () => { const f = document.getElementById("previewFrame"); if (f && f.src) window.open(f.src, "_blank", "noopener"); };
     $("#btnImportZip").onclick = () => $("#zipInput").click();
     $("#zipInput").onchange = (e) => {
       const f = (e.target.files || [])[0];
