@@ -28,7 +28,9 @@ import api_client, background_agent, config, phpinstaller, phpserver, ptyshell, 
 APP_DIR = config.APP_DIR
 STATIC_DIR = APP_DIR
 EXPORT_DIR = os.path.join(APP_DIR, "exports")
-VERSION = "3.0.0-ai-background"
+VERSION = "v3.2.0-fast-full"
+START_TIME = time.time()
+PING_STATS = {"count": 0, "last_ok": None, "last_at": None, "last_error": "", "target": "", "interval": 60}
 
 _LONE_SURROGATE_RE = re.compile(u"[\ud800-\udfff]")
 
@@ -149,7 +151,23 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(parsed.query)
 
             if path in ("/ping", "/api/ping"):
-                return self._json({"ok": True, "status": "alive", "service": "HuyDaiXu CoderX", "version": VERSION, "time": int(time.time())})
+                return self._json({
+                    "ok": True,
+                    "status": "alive",
+                    "service": "HuyDaiXu CoderX",
+                    "version": VERSION,
+                    "time": int(time.time()),
+                    "uptime_s": int(time.time() - START_TIME),
+                    "auto_ping": {
+                        "enabled": bool(PING_STATS.get("target")),
+                        "interval_s": PING_STATS.get("interval", 60),
+                        "target": PING_STATS.get("target", ""),
+                        "count": PING_STATS.get("count", 0),
+                        "last_ok": PING_STATS.get("last_ok"),
+                        "last_at": PING_STATS.get("last_at"),
+                        "last_error": PING_STATS.get("last_error", ""),
+                    },
+                })
             if path.startswith("/api/"):
                 return self._api_get(path, query)
             if path == "/" or path == "/index.html":
@@ -239,7 +257,41 @@ class Handler(BaseHTTPRequestHandler):
                 return self._err("Thu muc nay chua co index.html de chay web", 404)
             target = idx
         if not os.path.isfile(target):
-            return self._err("Khong tim thay file de chay: %s" % rel, 404)
+            # Fallback thông minh: nếu không tìm thấy file yêu cầu, tìm file .html khác trong cùng dự án
+            parts = [x for x in rel.replace("\\", "/").split("/") if x]
+            proj_name = parts[0] if parts else ""
+            if proj_name:
+                try:
+                    proj_dir = workspace.safe_path(proj_name)
+                    if os.path.isdir(proj_dir):
+                        for root_d, _, fnames in os.walk(proj_dir):
+                            for fn in sorted(fnames):
+                                if fn.lower().endswith((".html", ".htm")):
+                                    alt = os.path.join(root_d, fn)
+                                    rel_alt = os.path.relpath(alt, workspace.projects_root()).replace("\\", "/")
+                                    with open(alt, "rb") as f:
+                                        return self._send(200, f.read(), "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Fallback-File": rel_alt})
+                except Exception:
+                    pass
+            html_err = (
+                "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
+                "<title>Chua co file preview</title>"
+                "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#e2e8f0;"
+                "font-family:system-ui,-apple-system,sans-serif;padding:24px;box-sizing:border-box}"
+                ".card{max-width:520px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;box-shadow:0 20px 50px rgba(0,0,0,.4)}"
+                "h1{margin:0 0 10px;font-size:20px;color:#38bdf8}p{margin:8px 0;line-height:1.6;color:#cbd5e1}"
+                "code{background:#0f172a;padding:2px 6px;border-radius:6px;color:#86efac}"
+                "button{margin-top:14px;padding:10px 18px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer}"
+                "</style></head><body><div class='card'>"
+                "<h1>Chua tim thay file HTML de chay</h1>"
+                "<p>Khong tim thay <code>" + rel.replace("<", "&lt;").replace(">", "&gt;") + "</code> trong thu muc du an.</p>"
+                "<p>Hay bam <b>+</b> tao <code>index.html</code> hoac nhan AI: <b>Tao full web mau</b> de IDE tu dong tao day du cau truc file roi bam <b>Chay web</b> lai.</p>"
+                "<p style='font-size:13px;color:#94a3b8'>Luu y: tren Render Free, file tao sau khi deploy co the bi xoa khi server restart/sleep.</p>"
+                "<button onclick='location.reload()'>Tai lai preview</button>"
+                "</div></body></html>"
+            ).encode("utf-8")
+            return self._send(404, html_err, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
         ext = os.path.splitext(target)[1].lower()
         ctype = MIME_EXTRA.get(ext) or mimetypes.guess_type(target)[0] or "application/octet-stream"
         with open(target, "rb") as f:
@@ -690,22 +742,51 @@ def free_port(preferred=8688):
     return 8688
 
 
-def _keep_alive():
-    """Ping lai dich vu moi 60 giay neu Render cap external URL."""
-    base = (os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
-    if not base:
+def _keep_alive(port=8688):
+    """Auto ping /ping moi 60 giay (1 phut) de giam sleep tren Render."""
+    enabled = os.environ.get("AUTO_PING_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
+    if not enabled:
         return
-    import urllib.request
-    def loop():
-        while True:
-            time.sleep(60)
-            try:
-                req = urllib.request.Request(base + "/ping", headers={"User-Agent": "CoderX-KeepAlive/1.0"})
-                urllib.request.urlopen(req, timeout=15).read(128)
-            except Exception as exc:
-                log("keep-alive:", exc)
-    threading.Thread(target=loop, daemon=True).start()
+    try:
+        interval = max(15, int(os.environ.get("AUTO_PING_INTERVAL", "60")))
+    except ValueError:
+        interval = 60
 
+    base = (
+        os.environ.get("KEEP_ALIVE_URL")
+        or os.environ.get("AUTO_PING_URL")
+        or os.environ.get("RENDER_EXTERNAL_URL")
+        or ""
+    ).strip().rstrip("/")
+    if not base:
+        base = "http://127.0.0.1:%d" % int(port)
+
+    ping_url = base if base.endswith("/ping") else (base + "/ping")
+    PING_STATS["target"] = ping_url
+    PING_STATS["interval"] = interval
+
+    import urllib.request
+
+    def loop():
+        # Ping lan dau sau 10s de server khoi dong xong han
+        time.sleep(10)
+        while True:
+            PING_STATS["count"] += 1
+            PING_STATS["last_at"] = int(time.time())
+            try:
+                req = urllib.request.Request(ping_url, headers={"User-Agent": "CoderX-KeepAlive/2.0"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    resp.read(256)
+                PING_STATS["last_ok"] = True
+                PING_STATS["last_error"] = ""
+            except Exception as exc:
+                PING_STATS["last_ok"] = False
+                PING_STATS["last_error"] = str(exc)[:200]
+                log("keep-alive:", exc)
+            time.sleep(interval)
+
+    threading.Thread(target=loop, daemon=True, name="coderx-keep-alive").start()
+    print("Auto-ping active: %s (every %ds)" % (ping_url, interval), flush=True)
 
 def main():
     render_port = os.environ.get("PORT")
@@ -724,6 +805,26 @@ def main():
         if not os.path.exists(demo):
             with open(demo, "w", encoding="utf-8") as f:
                 f.write('# -*- coding: utf-8 -*-\nprint("Xin chao tu HuyDaiXu CoderX!")\n')
+        demo_html = os.path.join(config.PROJECTS_DIR, "demo", "index.html")
+        if not os.path.exists(demo_html):
+            with open(demo_html, "w", encoding="utf-8") as f:
+                f.write(
+                    '<!DOCTYPE html>\n<html lang="vi">\n<head>\n'
+                    '<meta charset="utf-8">\n'
+                    '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">\n'
+                    '<title>HuyDaiXu CoderX Demo</title>\n'
+                    '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;'
+                    'background:linear-gradient(135deg,#0f172a,#1e293b);color:#f8fafc;'
+                    'font-family:system-ui,-apple-system,sans-serif;padding:24px;box-sizing:border-box}'
+                    '.box{max-width:520px;text-align:center;background:rgba(30,41,59,.85);'
+                    'border:1px solid #334155;border-radius:20px;padding:32px;box-shadow:0 20px 60px rgba(0,0,0,.45)}'
+                    'h1{margin:0 0 12px;color:#38bdf8}p{color:#cbd5e1;line-height:1.6}</style>\n'
+                    '</head>\n<body><div class="box">'
+                    '<h1>HuyDaiXu CoderX v3.2.0</h1>'
+                    '<p>Trang demo mac dinh da san sang. Hay nhan AI: <b>"Update file index.html sieu dep"</b> '
+                    'hoac bam <b>Tao full web mau</b> de AI tu viet full code!</p>'
+                    '</div></body>\n</html>\n'
+                )
 
     if render_port:
         host = "0.0.0.0"
@@ -736,8 +837,7 @@ def main():
     print("\nHuyDaiXu CoderX %s | bind %s:%s" % (VERSION, host, port), flush=True)
     if not no_open:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    if render_port:
-        _keep_alive()
+    _keep_alive(port)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

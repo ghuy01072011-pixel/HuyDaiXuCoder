@@ -32,3 +32,9 @@ Python 3.8+; không cần thư viện ngoài:
 python main.py
 ```
 Mở `http://localhost:8688`.
+
+## Cập nhật v3.2.0
+- Giao diện & nút bấm to rõ hơn, khóa phóng to web (pinch/double-tap/Ctrl+wheel).
+- AI viết nhanh hơn (`max_tokens=32768`, stream tốc độ trực tiếp), mặc định bật **🤖 Tự đọc file** và **⚡ Tự áp dụng** để tự đọc dự án & tự tạo thư mục/file mới với **FULL CODE không rút gọn**.
+- Tự động tạo `demo/index.html` mặc định khi dự án trống và có trang fallback thân thiện thay vì trả JSON lỗi 404.
+- **Auto-ping `/ping` mỗi 60 giây** ở cả server (`_keep_alive`, tự nhận `RENDER_EXTERNAL_URL` / `KEEP_ALIVE_URL` hoặc loopback) lẫn trình duyệt. Route `/ping` và `/api/ping` không yêu cầu `STUDIO_PASSWORD` nên có thể gắn thêm dịch vụ ngoài như **UptimeRobot** hoặc **cron-job.org** vào `https://<ten-app>.onrender.com/ping` để giữ Render không bị sleep.

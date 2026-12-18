@@ -2463,5 +2463,10 @@
     safeSlice: safeSlice,
   };
 
+  // CoderX client auto-ping: khi tab dang mo, tu ping /ping moi 60 giay
+  setInterval(() => {
+    fetch("/ping", { cache: "no-store" }).catch(() => {});
+  }, 60000);
+
   document.addEventListener("DOMContentLoaded", boot);
 })();
