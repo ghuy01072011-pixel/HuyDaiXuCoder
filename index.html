@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HuyDaixu CoderX</title><link rel="stylesheet" href="/style.css"></head>
+<body><div class="app">
+<header><div class="logo">H</div><div><b>HuyDaixu CoderX</b><small><i></i> AI Coding Workspace · <span id="modelLabel">Đang kết nối...</span></small></div><div class="header-actions"><button id="modelsBtn">Models</button><button id="usageBtn">Usage</button></div></header>
+<main>
+<section class="chat-panel"><div class="section-title">Trò chuyện với AI <span id="status">●</span></div><div id="messages" class="messages"><div class="welcome"><h2>Xin chào, mình là CoderX.</h2><p>Mô tả website hoặc tính năng bạn muốn xây dựng. AI sẽ tạo và cập nhật trực tiếp các file trong workspace.</p><div class="chips"><button>Build website bán hàng PHP đầy đủ</button><button>Tạo dashboard quản trị responsive</button><button>Kiểm tra và sửa lỗi dự án hiện tại</button></div></div></div>
+<div class="composer"><textarea id="prompt" rows="2" placeholder="Mô tả yêu cầu... (Enter để gửi, Shift + Enter xuống dòng)"></textarea><div class="composer-foot"><input id="project" value="my-website" aria-label="Tên dự án"><span>Code được lưu trong workspace</span><button id="send">Gửi yêu cầu ↑</button></div></div></section>
+<section class="workspace"><div class="tabs"><button class="tab active" data-tab="files">Files</button><button class="tab" data-tab="preview">Preview</button><button class="tab" data-tab="logs">Test / Logs</button><button id="export">Tải ZIP ↓</button></div>
+<div class="pane active" id="filesPane"><div class="file-layout"><aside id="fileTree"><p class="muted">Chưa có file</p></aside><article><div class="editor-head"><span id="fileName">Chọn file để xem</span><button id="saveFile" disabled>Lưu file</button></div><textarea id="editor" spellcheck="false" placeholder="Nội dung file sẽ hiển thị tại đây..." disabled></textarea></article></div></div>
+<div class="pane" id="previewPane"><div class="preview-head"><span id="previewUrl">Chưa có trang preview</span><button id="refresh">↻ Tải lại</button></div><iframe id="preview" sandbox="allow-scripts allow-forms allow-modals"></iframe></div>
+<div class="pane" id="logsPane"><div class="test-head"><button id="runTests">Chạy kiểm tra cú pháp</button><span>Không thực thi mã dự án trên máy chủ</span></div><pre id="logs">Sẵn sàng kiểm tra.</pre></div></section>
+</main></div><script src="/app.js"></script></body></html>
