@@ -695,3 +695,167 @@ body[data-mobile-panel="chat"] .chat{display:flex!important}
 .preview-head{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border-bottom:1px solid #2b3541;color:#e7edf5}
 .preview-actions{display:flex;gap:6px}.preview-window iframe{border:0;background:#fff;width:100%;height:100%;flex:1}
 @media(max-width:760px){.preview-mask{padding:0}.preview-window{width:100%;height:100dvh;max-height:100dvh;border:0;border-radius:0}.preview-head{height:50px;flex-basis:50px;padding:0 8px}.preview-actions .mini{padding:0 7px;font-size:11px}}
+
+
+/* ================= v3.2.0 UI UPGRADE: Bigger UI, Bigger Buttons, Anti-Zoom ================= */
+html, body {
+  touch-action: pan-x pan-y;
+  -ms-touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Top bar bigger & clearer */
+.topbar {
+  height: 58px;
+  flex: 0 0 58px;
+  padding: 0 14px;
+  gap: 14px;
+}
+.logo { width: 36px; height: 36px; border-radius: 10px; }
+.brand-txt { font-size: 16.5px; }
+.brand-txt em { font-size: 11px; padding: 2px 7px; }
+.project-chip { height: 38px; padding: 0 13px; font-size: 14px; border-radius: 9px; gap: 8px; }
+.model-btn { height: 38px; padding: 0 13px; font-size: 14px; min-width: 220px; border-radius: 9px; gap: 9px; }
+.icon-btn { height: 38px; padding: 0 13px; font-size: 13.5px; border-radius: 9px; }
+.rb { font-size: 12px; padding: 4px 9px; }
+
+/* Activity bar slightly larger */
+.activity-bar { width: 52px; flex: 0 0 52px; }
+.activity-btn { width: 42px; height: 42px; }
+
+/* Sidebar / Explorer bigger buttons & rows */
+.sidebar { width: 270px; flex: 0 0 270px; }
+.side-head { height: 44px; padding: 0 10px 0 14px; font-size: 11.5px; }
+.side-actions { gap: 4px; }
+.mini {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mini.toggle {
+  border-color: var(--line2);
+  background: #171f2b;
+  color: var(--txt2);
+}
+.mini.toggle .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+  display: inline-block;
+}
+.mini.toggle.on {
+  border-color: #2f7d4f;
+  background: #12291c;
+  color: #8ee0b0;
+}
+.mini.toggle.on .dot {
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
+}
+.tree { font-size: 14px; padding: 4px 8px 10px; }
+.tree-row { height: 32px; padding: 0 8px; gap: 7px; border-radius: 7px; }
+.side-foot { padding: 10px 14px; font-size: 13px; }
+
+/* Tabs & Editor larger font */
+.tabs { height: 40px; flex: 0 0 40px; }
+.tab { padding: 0 14px; font-size: 13.5px; gap: 8px; }
+.CodeMirror { font-size: 14px; line-height: 1.65; }
+
+/* Terminal bigger controls */
+.terminal { height: 210px; flex: 0 0 210px; }
+.term-head { height: 42px; flex: 0 0 42px; padding: 0 10px 0 6px; gap: 8px; }
+.term-tab { font-size: 11.5px; padding: 7px 12px; }
+.term-actions { gap: 6px; }
+.status-pill { font-size: 12px; padding: 4px 10px; }
+.term-body, .shell-output { font-size: 13.5px; }
+.shell-input { font-size: 14px; padding: 10px 12px; }
+
+/* Chat panel: wider + clean 2-row header (no overlapping buttons!) */
+.chat { width: 440px; flex: 0 0 440px; min-width: 320px; max-width: 760px; }
+.chat-head {
+  height: auto;
+  min-height: 48px;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.chat-title {
+  font-size: 14px;
+  letter-spacing: 0.4px;
+}
+.chat-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.chat-head-actions .mini {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  border: 1px solid var(--line2);
+  background: #1a212c;
+  color: var(--txt);
+}
+.chat-head-actions .mini:hover {
+  background: #233042;
+  border-color: #3f5b7a;
+}
+
+.messages { padding: 16px 14px; gap: 16px; }
+.avatar { width: 32px; height: 32px; flex: 0 0 32px; font-size: 11px; border-radius: 9px; }
+.bubble { font-size: 14px; line-height: 1.62; padding: 11px 14px; }
+.bubble pre code { font-size: 13px; line-height: 1.55; }
+.pre-head { font-size: 11.5px; margin-top: 10px; }
+.pre-actions button { font-size: 12px; padding: 4px 10px; border-radius: 6px; }
+
+.quick-row { gap: 7px; padding: 0 12px 10px; }
+.chip { font-size: 12.5px; padding: 6px 12px; border-radius: 20px; }
+
+.composer { padding: 10px 12px 12px; }
+#input { font-size: 14.5px; padding: 11px 13px; border-radius: 9px; }
+.send { width: 46px; height: 38px; border-radius: 9px; }
+.btn { padding: 9px 18px; font-size: 14px; border-radius: 9px; }
+.modal-head h3 { font-size: 15.5px; }
+.field input, .field textarea { font-size: 14px; padding: 10px 12px; }
+
+/* Mobile refinements: even easier tap targets */
+@media (max-width: 760px) {
+  .topbar { height: 58px; flex-basis: 58px; }
+  .model-btn { height: 38px; font-size: 13px; max-width: 160px; }
+  .side-head { min-height: 52px; }
+  .side-head .mini { min-width: 34px; height: 34px; font-size: 14px; }
+  .chat-head { padding: 9px 10px; gap: 7px; }
+  .chat-head-actions {
+    max-width: none;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+  .chat-head-actions .mini { height: 34px; padding: 0 11px; font-size: 13px; flex: 0 0 auto; }
+  .tree-row { height: 38px; font-size: 15px; }
+  .term-head { min-height: 46px; }
+  .term-actions .mini { height: 32px; padding: 0 10px; font-size: 12.5px; }
+  .chip { font-size: 13px; padding: 7px 13px; }
+  .mobile-dock {
+    flex: 0 0 calc(64px + env(safe-area-inset-bottom));
+    height: calc(64px + env(safe-area-inset-bottom));
+  }
+  .mobile-dock button { height: 54px; }
+  .mobile-dock button span { font-size: 20px; }
+  .mobile-dock button small { font-size: 11px; }
+}

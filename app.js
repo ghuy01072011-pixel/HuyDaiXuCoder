@@ -38,6 +38,7 @@
     // (luu "0") thi van ton trong lua chon do, chi nguoi chua tung dong vao moi mac
     // dinh la BAT.
     autoApply: localStorage.getItem("fosta.autoApply") !== "0",
+    autoReadProject: localStorage.getItem("fosta.autoReadProject") !== "0",
     projectContext: null,
     agentRunning: false,
   };
@@ -216,7 +217,7 @@
         if (t) localStorage.setItem(CHAT_DRAFT_KEY, JSON.stringify({ text: t, ts: Date.now() }));
         else localStorage.removeItem(CHAT_DRAFT_KEY);
       } catch (e) {}
-    }, 400);
+    }, 700);
   }
 
   function clearStreamDraft() {
@@ -823,11 +824,60 @@
   }
 
   /* ---------------- chat ---------------- */
+  function normalizeProjectPath(rawPath) {
+    if (!rawPath) return null;
+    let s = String(rawPath).trim().replace(/^["'`]+|["'`]+$/g, "").replace(/\\/g, "/");
+    s = s.replace(/^\.\/+/, "").replace(/^\/+/, "");
+    if (!s || s.includes("..")) return null;
+    const proj = (state.project || "").trim();
+    if (proj && s !== proj && !s.startsWith(proj + "/")) {
+      return proj + "/" + s;
+    }
+    return s;
+  }
+
+  function looksLikeFilePath(tok) {
+    if (!tok) return false;
+    const s = tok.trim().replace(/^["'`]+|["'`]+$/g, "");
+    if (!s || s.length > 180 || /[<>|*?]/.test(s)) return false;
+    if (/^[a-z]+:$/i.test(s)) return false;
+    return /\/[\w.-]+\.[a-zA-Z0-9]{1,10}$/.test(s) || /^[\w.-]+\.[a-zA-Z0-9]{1,10}$/.test(s);
+  }
+
   function parseFenceInfo(info) {
     info = (info || "").trim();
-    const pm = info.match(/path\s*=\s*["']?([^"'\s]+)["']?/);
-    const lang = (info.split(/\s+/)[0] || "").replace(/^path=.*/, "");
-    return { lang: lang, path: pm ? pm[1] : null };
+    const pm = info.match(/(?:path|file|filename)\s*=\s*["']?([^"'\s]+)["']?/i);
+    if (pm) {
+      const lang = (info.split(/\s+/)[0] || "").replace(/^(?:path|file|filename)=.*/i, "");
+      return { lang: lang, path: normalizeProjectPath(pm[1]) };
+    }
+    // Hỗ trợ ```html:index.html hoặc ```js:src/app.js
+    const colon = info.match(/^([a-zA-Z0-9+#_-]+):([^\s"'`]+)$/);
+    if (colon && looksLikeFilePath(colon[2])) {
+      return { lang: colon[1], path: normalizeProjectPath(colon[2]) };
+    }
+    // Hỗ trợ ```html index.html hoặc ```css css/style.css
+    const parts = info.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2 && looksLikeFilePath(parts[1])) {
+      return { lang: parts[0], path: normalizeProjectPath(parts[1]) };
+    }
+    if (parts.length === 1 && looksLikeFilePath(parts[0])) {
+      return { lang: "", path: normalizeProjectPath(parts[0]) };
+    }
+    return { lang: parts[0] || "", path: null };
+  }
+
+  function inferPathFromPrecedingText(text, fenceStart) {
+    const before = (text || "").slice(Math.max(0, fenceStart - 220), fenceStart);
+    const lines = before.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return null;
+    const last = lines[lines.length - 1];
+    // Các dạng phổ biến: **index.html**, ### css/style.css, File: js/app.js, `app.js`:
+    const m = last.match(/^(?:#{1,4}\s+|\*\*|`|[-*]\s+|(?:file|duong\s*dan|path)\s*:\s*)?[`*]*((?:[\w.-]+\/)*[\w.-]+\.[a-zA-Z0-9]{1,10})[`*]*:?$/i);
+    if (m && looksLikeFilePath(m[1])) {
+      return normalizeProjectPath(m[1]);
+    }
+    return null;
   }
 
   // Quet code fence AN TOAN: 1 dong chi gom backtick (3+) + khoang trang CHI
@@ -875,7 +925,8 @@
     for (const b of scan.blocks) {
       if (b.matchStart > last) parts.push({ t: "text", v: rest.slice(last, b.matchStart) });
       const info = parseFenceInfo(b.info);
-      parts.push({ t: "code", lang: info.lang, path: info.path, v: b.code });
+      const finalPath = info.path || inferPathFromPrecedingText(rest, b.matchStart);
+      parts.push({ t: "code", lang: info.lang, path: finalPath, v: b.code });
       last = b.matchEnd;
     }
     if (last < rest.length) parts.push({ t: "text", v: rest.slice(last) });
@@ -1000,6 +1051,7 @@
   }
 
   async function writeCodeToPath(path, content) {
+    path = normalizeProjectPath(path);
     if (!path) return;
     try {
       await api("/api/file", { path: path, content: content });
@@ -1031,6 +1083,12 @@
 
   /* dong bo lai tab/editor dang mo sau khi 1 hoac nhieu file bi ghi de tu ben ngoai editor */
   async function afterFilesWritten(paths) {
+    for (const p of paths || []) {
+      const parts = String(p).split("/");
+      for (let i = 1; i < parts.length; i++) {
+        state.openDirs.add(parts.slice(0, i).join("/"));
+      }
+    }
     await refreshTree();
     for (const p of paths) {
       const t = state.tabs.find((x) => x.path === p);
@@ -1046,6 +1104,10 @@
           editor.clearHistory();
         }
       } catch (e) { /* bo qua, tab se tu cap nhat lan sau mo lai */ }
+    }
+    if (!state.active && paths && paths.length) {
+      const pick = paths.find((x) => /(^|\/)index\.html?$/i.test(x)) || paths[0];
+      try { await openFile(pick); } catch (e) {}
     }
     renderTabs();
   }
@@ -1077,6 +1139,13 @@
     state.autoApply = !!on;
     localStorage.setItem("fosta.autoApply", state.autoApply ? "1" : "0");
     $("#btnAutoApply").classList.toggle("on", state.autoApply);
+  }
+
+  function setAutoReadProject(on) {
+    state.autoReadProject = !!on;
+    localStorage.setItem("fosta.autoReadProject", state.autoReadProject ? "1" : "0");
+    const btn = $("#btnAutoRead");
+    if (btn) btn.classList.toggle("on", state.autoReadProject);
   }
 
   /* "Tu ap dung" (ngam, giong Claude Code): khi AI tra ve cac khoi code co
@@ -1159,8 +1228,21 @@
     if (!text) text = "Xem cac anh demo dinh kem va lam theo.";
 
     const attachedNames = state.attached.map((f) => f.path.split("/").pop());
-    const hadProjectCtx = !!state.projectContext;
     const userText = text;
+
+    // TU DONG DOC TAT CA FILE TRONG DU AN (neu dang bat "Tu doc file")
+    let autoReadCount = 0;
+    if (state.autoReadProject && !state.projectContext && state.project) {
+      try {
+        const pc = await api("/api/project-context?path=" + encodeURIComponent(state.project) + "&budget=400000");
+        if (pc && pc.text) {
+          state.projectContext = pc;
+          autoReadCount = (pc.included || []).length;
+        }
+      } catch (e) { /* du an moi hoac loi nhe -> bo qua de van chat binh thuong */ }
+    }
+
+    const hadProjectCtx = !!state.projectContext;
     let prefix = "";
     if (state.projectContext && state.projectContext.text) {
       const pc = state.projectContext;
@@ -1175,7 +1257,8 @@
       state.attached = [];
       renderAttachBar();
     }
-    text = prefix + text;
+    const fullRuleNote = "\n\n[Yeu cau he thong: Doc ky toan bo cac file du an o tren (neu co). Khi sua hoac tao bat ky file nao, BAT BUOC xuat FULL CODE DAY DU 100% khong duoc rut gon (...), moi file 1 khoi code rieng co `path=\"duong/dan/file.ext\"` tuong doi trong du an `" + state.project + "` de IDE tu dong tao/cap nhat.]";
+    text = prefix + text + fullRuleNote;
 
     // anh demo: chi gui kem o luot nay (khong luu lai trong lich su de tranh
     // gui lap lai anh nang ky o nhung cau hoi sau)
@@ -1187,7 +1270,7 @@
       : text;
 
     const fileNote = (attachedNames.length ? "\n\n📎 " + attachedNames.join(", ") : "") +
-      (hadProjectCtx ? "\n\n🗂 (da gui ca du an lam ngu canh)" : "");
+      (hadProjectCtx ? (autoReadCount ? "\n\n🤖 (auto doc " + autoReadCount + " file trong `" + state.project + "`)" : "\n\n🗂 (da gui ca du an lam ngu canh)") : "");
     const shown = userText.length > 3000 ? safeSlice(userText, 3000) + "\n\n...(da rut gon)" : userText;
     const imagesHtml = imagesToSend.length
       ? '<div class="msg-images">' + imagesToSend.map((im) => '<img src="' + im.dataUrl + '" alt="">').join("") + "</div>"
@@ -1223,6 +1306,7 @@
     const baseMessages = buildMessages(text, finalContent);
 
     let acc = ""; // gom du lieu qua ca cac lan tu dong thu lai, khong bao gio bi mat
+    const streamStartedAt = Date.now();
     let attempt = 0;
     let continueAttempt = 0;
     let finishedOk = false; // chi true khi AI viet xong tron ven, khong phai bi dung/loi giua chung
@@ -1292,8 +1376,10 @@
             if (rafId) return;
             rafId = requestAnimationFrame(() => {
               rafId = null;
+              const elapsed = Math.max(0.2, (Date.now() - streamStartedAt) / 1000);
+              const cps = Math.round(acc.length / elapsed);
               bub.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>' +
-                '<span class="dim"> AI dang viet... (' + acc.length + ' ky tu)</span>';
+                '<span class="dim"> ⚡ AI dang viet full code... (' + acc.length + ' ky tu · ~' + cps + ' ky tu/s)</span>';
               $("#messages").scrollTop = $("#messages").scrollHeight;
             });
           };
@@ -1350,7 +1436,7 @@
             '<p class="hint" style="margin-top:6px"><span class="typing"><i></i><i></i><i></i></span> ' +
             "Cau tra loi dai hon 1 luot cho phep, dang tu dong viet tiep (" + continueAttempt + "/" +
             MAX_CONTINUE_LENGTH + ")...</p>";
-          await new Promise((r) => setTimeout(r, 300));
+          await new Promise((r) => setTimeout(r, 80));
           continue; // quay lai dau vong while(true), hoi AI viet tiep
         }
 
@@ -1755,11 +1841,12 @@
 
   function extractPathBlocks(text) {
     const out = [];
-    const blocks = scanFences(text).blocks;
-    for (const b of blocks) {
+    const scan = scanFences(text);
+    for (const b of scan.blocks) {
       const info = parseFenceInfo(b.info);
-      if (!info.path) continue;
-      out.push({ path: info.path, code: b.code.replace(/\n$/, "") });
+      const p = info.path || inferPathFromPrecedingText(scan.text, b.matchStart);
+      if (!p) continue;
+      out.push({ path: p, code: b.code.replace(/\n$/, "") });
     }
     return out;
   }
@@ -2199,8 +2286,16 @@
     setAutoApply(state.autoApply);
     $("#btnAutoApply").onclick = () => {
       setAutoApply(!state.autoApply);
-      toast(state.autoApply ? "Tu ap dung: BAT - code moi nhat se tu ghi vao file dang mo" : "Tu ap dung: TAT", state.autoApply ? "ok" : "");
+      toast(state.autoApply ? "Tu ap dung: BAT - AI se tu dong tao/ghi full code vao file va thu muc" : "Tu ap dung: TAT", state.autoApply ? "ok" : "");
     };
+    setAutoReadProject(state.autoReadProject);
+    const btnAutoRead = $("#btnAutoRead");
+    if (btnAutoRead) {
+      btnAutoRead.onclick = () => {
+        setAutoReadProject(!state.autoReadProject);
+        toast(state.autoReadProject ? "Tu doc file: BAT - AI se tu dong doc toan bo file trong du an" : "Tu doc file: TAT", state.autoReadProject ? "ok" : "");
+      };
+    }
     $("#btnAttach").onclick = attachCurrent;
     $("#btnAttach2").onclick = attachCurrent;
     $("#btnAttachProject").onclick = attachWholeProject;

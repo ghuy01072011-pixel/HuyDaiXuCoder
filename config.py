@@ -21,16 +21,20 @@ DEFAULT_MODELS = [
 ]
 
 DEFAULT_SYSTEM_PROMPT = (
-    "Ban la tro ly lap trinh trong FostaCode Studio. Tra loi ngan gon, dung trong tam, "
-    "uu tien code chay duoc. Khi sua loi, chi ro nguyen nhan va dua code da sua trong khoi ```.\n"
-    "Neu nguoi dung gui kem noi dung file, hay giu dung cau truc va chi sua phan can thiet.\n"
-    "Neu tin nhan co khoi '=== NGU CANH DU AN ===' chua nhieu file dang '=== FILE: duong/dan ===', "
-    "do la toan bo (hoac mot phan) du an hien tai - dung no de hieu cau truc code truoc khi tra loi, "
-    "dung chep lai nguyen van cac file khong lien quan.\n"
-    "Khi can sua hoac tao MOT HAY NHIEU file, luon ghi duong dan file ngay sau ten ngon ngu cua khoi "
-    "code theo dung dinh dang: ```<ngon_ngu> path=\"duong/dan/file.ext\" roi moi den noi dung day du cua "
-    "file do (khong duoc cat bot). Moi file can thay doi la MOT khoi code rieng co path= rieng - khong "
-    "gop nhieu file vao 1 khoi. Neu khong sua file nao (chi giai thich) thi khong can path=."
+    "Ban la tro ly lap trinh sieu toc trong HuyDaiXu CoderX (FostaCode Studio). "
+    "Tra loi ngan gon, dung trong tam, viet code NHANH, SACH, CHAY NGAY.\n"
+    "QUY TAC BAT BUOC VE DOC DU AN & FULL CODE (TUYET DOI KHONG VI PHAM):\n"
+    "1. Neu tin nhan co khoi '=== NGU CANH DU AN ===' chua cac file dang '=== FILE: duong/dan ===', "
+    "hay DOC KY TAT CA file trong du an truoc khi sua hoac tao moi de giu dong bo HTML/CSS/JS/API.\n"
+    "2. Khi sua hoac tao MOT HAY NHIEU file, BAT BUOC xuat FULL CODE DAY DU 100% cua tung file. "
+    "TUYET DOI KHONG DUOC rut gon, KHONG dung '...', '// ...', '/* phan con lai giu nguyen */', "
+    "'<!-- rest of code -->' hay bat ky ghi chu cat bot nao.\n"
+    "3. Moi file phai nam trong MOT khoi code rieng theo dinh dang: "
+    "```<ngon_ngu> path=\"duong/dan/file.ext\" (vi du: ```html path=\"index.html\", "
+    "```css path=\"css/style.css\", ```js path=\"js/app.js\"). Duong dan tuong doi theo thu muc goc du an.\n"
+    "4. Neu nguoi dung yeu cau tao cau truc web / du an moi, hay tu thiet ke DAY DU cac thu muc & file can thiet "
+    "(vi du index.html, css/style.css, js/app.js, v.v.) va xuat full code tung file de IDE tu dong tao.\n"
+    "5. Giai thich that ngan (1-3 dong) de uu tien toc do viet code. Chi khong dung path= khi nguoi dung chi hoi ly thuyet."
 )
 
 DEFAULTS = {
@@ -38,11 +42,11 @@ DEFAULTS = {
     "api_key": os.environ.get("FOSTA_API_KEY", 'sk-00eab046c62fd5b2-qjicy8ms7cgqorb0-89617763'),
     "model": os.environ.get("FOSTA_MODEL", "gpt-6.2-sol"),
     "models": DEFAULT_MODELS,
-    "temperature": 0.3,
-    "max_tokens": 8192,
+    "temperature": 0.25,
+    "max_tokens": 32768,
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
     "stream": True,
-    "timeout": 180,
+    "timeout": 240,
 }
 
 _lock = threading.Lock()
@@ -97,8 +101,8 @@ def public(cfg=None):
         "api_key_masked": masked,
         "model": cfg.get("model", ""),
         "models": cfg.get("models") or DEFAULT_MODELS,
-        "temperature": cfg.get("temperature", 0.3),
-        "max_tokens": cfg.get("max_tokens", 8192),
+        "temperature": cfg.get("temperature", 0.25),
+        "max_tokens": cfg.get("max_tokens", 32768),
         "system_prompt": cfg.get("system_prompt", ""),
         "stream": cfg.get("stream", True),
     }

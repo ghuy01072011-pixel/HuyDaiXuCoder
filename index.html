@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>HuyDaiXu CoderX</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M22 18 L12 32 L22 46' stroke='%2358a6ff' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M42 18 L52 32 L42 46' stroke='%2364e6a0' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/vendor.css">
@@ -19,7 +19,7 @@
       </div>
       <div class="brand-txt">
         <b>HuyDaiXu</b><span>CoderX</span>
-        <em id="ver">v1.1.0</em>
+        <em id="ver">v3.2.0</em>
       </div>
     </div>
 
@@ -204,8 +204,11 @@
           <span class="pulse"></span> AI Assistant
         </div>
         <div class="chat-head-actions">
-          <button class="mini toggle" id="btnAutoApply" title="Khi AI tra loi xong, tu dong ghi code moi nhat trong khoi code vao file dang mo (khong can bam Ap dung)">
+          <button class="mini toggle" id="btnAutoApply" title="Khi AI tra loi xong, tu dong tao/ghi full code vao file va thu muc trong du an (khong can bam Ap dung)">
             <span class="dot"></span>&#9889; Tu ap dung
+          </button>
+          <button class="mini toggle" id="btnAutoRead" title="Tu dong doc tat ca file trong du an moi khi ban nhan tin cho AI (de bot tu hieu cau truc va update full code)">
+            <span class="dot"></span>&#129302; Tu doc file
           </button>
           <button class="mini" id="btnAttach" title="Gui file dang mo vao chat">&#128206; File</button>
           <button class="mini" id="btnAttachProject" title="Gui toan bo du an vao chat de AI doc het cau truc code truoc khi tra loi - du an 500+ file se tu dong nen ZIP de khong bi ngat">&#128193; Ca du an</button>
@@ -239,6 +242,7 @@
         <button class="chip" data-q="Toi uu code nay cho gon va nhanh hon">Toi uu</button>
         <button class="chip" data-q="Viet unit test cho file nay">Viet test</button>
         <button class="chip" id="chipWholeProject" data-attach-project="1" data-q="Doc toan bo du an va cho minh biet cau truc, muc dich cua tung file chinh">Ra soat ca du an</button>
+        <button class="chip" data-q="Hay tao full cau truc mot website hien dai, sieu dep, responsive voi cac file index.html, css/style.css, js/app.js. Tra ve FULL CODE day du 100% tung file, khong rut gon.">Tao full web mau</button>
       </div>
 
       <div class="composer">
