@@ -4,7 +4,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from dotenv import load_dotenv
-import os, json, zipfile, io, re, ast, subprocess, shutil
+import os, json, zipfile, io, re, ast, subprocess, shutil, asyncio, logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import httpx
 
 load_dotenv()
@@ -18,8 +20,49 @@ API_KEY = os.getenv("FOSTA_API_KEY", "")
 MODEL = os.getenv("FOSTA_MODEL", "gpt-6.2-sol")
 MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", "1000000"))
 MAX_FILES = int(os.getenv("MAX_FILES", "80"))
+PORT = int(os.getenv("PORT", "8000"))
+HOST = os.getenv("HOST", "0.0.0.0")
+PING_INTERVAL = max(30, int(os.getenv("PING_INTERVAL", "60")))
+KEEP_ALIVE = os.getenv("KEEP_ALIVE", "true").lower() in ("1", "true", "yes", "on")
+KEEP_ALIVE_URL = os.getenv("KEEP_ALIVE_URL", "").strip().rstrip("/")
+if not KEEP_ALIVE_URL:
+    KEEP_ALIVE_URL = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
 
-app = FastAPI(title="HuyDaixu CoderX", version="2.0.0")
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger("huydaixu-coderx")
+
+async def keep_alive_loop():
+    if not KEEP_ALIVE:
+        logger.info("Auto-ping đang tắt (KEEP_ALIVE=false).")
+        return
+    if not KEEP_ALIVE_URL:
+        logger.warning("Chưa có KEEP_ALIVE_URL/RENDER_EXTERNAL_URL; auto-ping chưa hoạt động.")
+        return
+    ping_url = KEEP_ALIVE_URL if KEEP_ALIVE_URL.endswith("/ping") else KEEP_ALIVE_URL + "/ping"
+    logger.info("Auto-ping bật: %s mỗi %s giây", ping_url, PING_INTERVAL)
+    await asyncio.sleep(8)  # Đợi web server khởi động xong.
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        while True:
+            try:
+                response = await client.get(ping_url)
+                logger.info("Auto-ping: HTTP %s", response.status_code)
+            except Exception as exc:
+                logger.warning("Auto-ping thất bại: %s", exc)
+            await asyncio.sleep(PING_INTERVAL)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(keep_alive_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+app = FastAPI(title="HuyDaixu CoderX", version="2.2.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -116,9 +159,25 @@ def style_css():
 def app_js():
     return FileResponse(BASE_DIR / "app.js", media_type="application/javascript")
 
+@app.get("/ping")
+@app.get("/api/ping")
+def ping():
+    """Endpoint nhẹ để Render hoặc dịch vụ giám sát kiểm tra trạng thái."""
+    return {
+        "ok": True,
+        "service": "HuyDaixu CoderX",
+        "status": "alive",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
 @app.get("/api/status")
 def status():
-    return {"ok": True, "configured": bool(API_KEY), "model": MODEL, "base_url": API_BASE}
+    return {
+        "ok": True, "configured": bool(API_KEY), "model": MODEL,
+        "base_url": API_BASE, "host": HOST, "port": PORT,
+        "auto_ping": KEEP_ALIVE and bool(KEEP_ALIVE_URL),
+        "ping_interval_seconds": PING_INTERVAL,
+    }
 
 @app.get("/api/models")
 async def models():
@@ -263,4 +322,4 @@ def export_project(project: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="127.0.0.1", port=int(os.getenv("PORT", "8000")), reload=False)
+    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)
