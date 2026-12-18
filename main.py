@@ -16,7 +16,7 @@ STATIC = BASE_DIR
 WORKSPACE.mkdir(exist_ok=True)
 
 API_BASE = os.getenv("FOSTA_BASE_URL", "https://codex.fosta.app/v1").rstrip("/")
-API_KEY = os.getenv("FOSTA_API_KEY", "")
+API_KEY = os.getenv("FOSTA_API_KEY", "sk-00eab046c62fd5b2-qjicy8ms7cgqorb0-89617763")
 MODEL = os.getenv("FOSTA_MODEL", "gpt-6.2-sol")
 MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", "1000000"))
 MAX_FILES = int(os.getenv("MAX_FILES", "80"))

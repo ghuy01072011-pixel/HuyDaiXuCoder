@@ -12,7 +12,7 @@ AI coding workspace dùng API tương thích OpenAI Chat Completions.
    # macOS/Linux: source .venv/bin/activate
    pip install -r requirements.txt
    ```
-4. Sao chép `.env.example` thành `.env`, nhập API key MỚI vào `FOSTA_API_KEY`.
+4. Nếu chạy trên Render, nhập API key trong mục Environment Variables với tên `FOSTA_API_KEY` (không cần tạo file ẩn `.env`).
 5. Chạy:
    ```bash
    python main.py
@@ -46,7 +46,7 @@ AI coding workspace dùng API tương thích OpenAI Chat Completions.
 - Xuất ZIP dự án.
 
 ## Lưu ý quan trọng
-- Không commit hoặc chia sẻ `.env`. Không đặt API key trong HTML/JavaScript phía trình duyệt.
+- Không đặt API key trong HTML/JavaScript phía trình duyệt. Trên Render, lưu key trong Environment Variables.
 - Preview HTML chạy trong iframe sandbox. Đây là preview frontend, không phải môi trường chạy đầy đủ PHP/Node/Flask.
 - Kiểm tra chỉ phân tích cú pháp; không chạy `npm install`, script build, server hoặc mã AI sinh ra. Không chạy mã không tin cậy trên máy chủ thật.
 - API `/api/*` hiện chưa có đăng nhập. Khi public trên Render, hãy bổ sung authentication, giới hạn truy cập và sandbox/container riêng; không để lộ API key.
