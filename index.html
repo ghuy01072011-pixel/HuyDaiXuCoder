@@ -1,12 +1,467 @@
 <!DOCTYPE html>
-<html lang="vi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HuyDaixu CoderX</title><link rel="stylesheet" href="/style.css"></head>
-<body><div class="app">
-<header><div class="logo">H</div><div><b>HuyDaixu CoderX</b><small><i></i> AI Coding Workspace · <span id="modelLabel">Đang kết nối...</span></small></div><div class="header-actions"><button id="modelsBtn">Models</button><button id="usageBtn">Usage</button></div></header>
-<main>
-<section class="chat-panel"><div class="section-title">Trò chuyện với AI <span id="status">●</span></div><div id="messages" class="messages"><div class="welcome"><h2>Xin chào, mình là CoderX.</h2><p>Mô tả website hoặc tính năng bạn muốn xây dựng. AI sẽ tạo và cập nhật trực tiếp các file trong workspace.</p><div class="chips"><button>Build website bán hàng PHP đầy đủ</button><button>Tạo dashboard quản trị responsive</button><button>Kiểm tra và sửa lỗi dự án hiện tại</button></div></div></div>
-<div class="composer"><textarea id="prompt" rows="2" placeholder="Mô tả yêu cầu... (Enter để gửi, Shift + Enter xuống dòng)"></textarea><div class="composer-foot"><input id="project" value="my-website" aria-label="Tên dự án"><span>Code được lưu trong workspace</span><button id="send">Gửi yêu cầu ↑</button></div></div></section>
-<section class="workspace"><div class="tabs"><button class="tab active" data-tab="files">Files</button><button class="tab" data-tab="preview">Preview</button><button class="tab" data-tab="logs">Test / Logs</button><button id="export">Tải ZIP ↓</button></div>
-<div class="pane active" id="filesPane"><div class="file-layout"><aside id="fileTree"><p class="muted">Chưa có file</p></aside><article><div class="editor-head"><span id="fileName">Chọn file để xem</span><button id="saveFile" disabled>Lưu file</button></div><textarea id="editor" spellcheck="false" placeholder="Nội dung file sẽ hiển thị tại đây..." disabled></textarea></article></div></div>
-<div class="pane" id="previewPane"><div class="preview-head"><span id="previewUrl">Chưa có trang preview</span><button id="refresh">↻ Tải lại</button></div><iframe id="preview" sandbox="allow-scripts allow-forms allow-modals"></iframe></div>
-<div class="pane" id="logsPane"><div class="test-head"><button id="runTests">Chạy kiểm tra cú pháp</button><span>Không thực thi mã dự án trên máy chủ</span></div><pre id="logs">Sẵn sàng kiểm tra.</pre></div></section>
-</main></div><script src="/app.js"></script></body></html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HuyDaiXu CoderX</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M22 18 L12 32 L22 46' stroke='%2358a6ff' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M42 18 L52 32 L42 46' stroke='%2364e6a0' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/vendor.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ================= TOP BAR ================= -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 64 64" width="26" height="26"><path d="M22 18 L12 32 L22 46" stroke="#58a6ff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M42 18 L52 32 L42 46" stroke="#64e6a0" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="brand-txt">
+        <b>HuyDaiXu</b><span>CoderX</span>
+        <em id="ver">v1.1.0</em>
+      </div>
+    </div>
+
+    <div class="top-mid">
+      <div class="project-chip" id="projectChip" title="Danh muc du an">
+        <svg viewBox="0 0 24 24" width="15" height="15"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+        <span id="projectName">demo</span>
+        <span class="cat-pill" id="projectCat" hidden></span>
+        <svg class="chev" viewBox="0 0 24 24" width="12" height="12"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </div>
+
+      <div class="model-wrap">
+        <button class="model-btn" id="modelBtn">
+          <span class="vendor-dot" id="modelDot"></span>
+          <span id="modelName">chua chon model</span>
+          <span class="tag" id="modelTag"></span>
+          <svg class="chev" viewBox="0 0 24 24" width="12" height="12"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
+        <div class="model-menu" id="modelMenu"></div>
+      </div>
+    </div>
+
+    <div class="top-right">
+      <button class="icon-btn only-mobile" id="btnToggleSide" title="Thu muc">&#9776;</button>
+      <div class="run-badges" id="runBadges"></div>
+      <button class="icon-btn" id="btnExport" title="Xuat ZIP du an">
+        <svg viewBox="0 0 24 24" width="17" height="17"><path d="M12 3v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>ZIP</span>
+      </button>
+      <button class="icon-btn only-tablet" id="btnToggleChat" title="Chat AI">&#128172;</button>
+      <button class="icon-btn" id="btnSettings" title="Cai dat API">
+        <svg viewBox="0 0 24 24" width="17" height="17"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.49 1z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ================= MAIN ================= -->
+  <main class="main">
+
+    <!-- ---- ACTIVITY BAR (kieu VS Code) ---- -->
+    <nav class="activity-bar" id="activityBar">
+      <button class="activity-btn active" id="actExplorer" title="Explorer (Ctrl+B)" data-tip="Explorer">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+      <button class="activity-btn" id="actChat" title="AI Assistant" data-tip="AI Chat">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M21 12a8 8 0 1 1-3.2-6.4M21 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0"/><path d="M4 5h16v10H9l-4 4V5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="activity-btn" id="actPhp" title="PHP Web Server" data-tip="PHP Server">
+        <svg viewBox="0 0 24 24" width="22" height="22"><ellipse cx="12" cy="6" rx="8" ry="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span class="act-dot" id="phpActDot" hidden></span>
+      </button>
+      <div class="activity-spacer"></div>
+      <button class="activity-btn" id="actExport" title="Xuat ZIP du an" data-tip="Xuat ZIP">
+        <svg viewBox="0 0 24 24" width="21" height="21"><path d="M12 3v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="activity-btn" id="actSettings" title="Cai dat API" data-tip="Cai dat">
+        <svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.49 1z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+      </button>
+    </nav>
+
+    <!-- ---- PHP WEB SERVER POPOVER ---- -->
+    <div class="php-pop" id="phpPop" hidden>
+      <div class="php-pop-head">
+        <b>PHP Web Server</b>
+        <span class="php-pop-badge" id="phpBadge">dang tat</span>
+      </div>
+      <p class="php-pop-desc">Chay <code>php -S</code> that cho ca du an hien tai (nhieu trang, routing, session, include...) thay vi chi chay tung file .php rieng le.</p>
+      <div class="php-pop-row">
+        <span class="hint">Du an</span>
+        <b id="phpProjName">demo</b>
+      </div>
+      <div class="php-pop-row" id="phpRunningInfo" hidden>
+        <span class="hint">Dia chi</span>
+        <a href="#" id="phpUrl" target="_blank" rel="noopener"></a>
+      </div>
+      <div class="php-pop-row" id="phpDocrootRow" hidden>
+        <span class="hint">Webroot</span>
+        <span id="phpDocroot"></span>
+      </div>
+      <div class="php-pop-actions">
+        <button class="mini accent" id="btnPhpStart">&#9654; Khoi dong</button>
+        <button class="mini danger" id="btnPhpStop" hidden>&#9632; Dung</button>
+        <button class="mini" id="btnPhpOpen" hidden>&#8599; Mo trinh duyet</button>
+        <button class="mini accent" id="btnPhpInstall" hidden>&#8681; Cai dat PHP</button>
+      </div>
+      <pre class="php-pop-log" id="phpLog" hidden></pre>
+      <p class="php-pop-hint" id="phpUnavailable" hidden>May nay chua cai PHP (lenh <code>php</code> khong co trong PATH) nen khong khoi dong duoc web server. Bam <b>Cai dat PHP</b> de app tu phat hien trinh quan ly goi (apt/brew/choco/winget...) va cai luon, qua trinh cai se hien trong tab SHELL ben duoi.</p>
+    </div>
+
+    <!-- ---- EXPLORER ---- -->
+    <aside class="sidebar" id="sidebar">
+      <div class="side-head">
+        <span>EXPLORER</span>
+        <div class="side-actions">
+          <button class="mini" id="btnNewFile" title="File moi">+</button>
+          <button class="mini" id="btnNewFolder" title="Thu muc moi">&#128193;</button>
+          <button class="mini" id="btnUpload" title="Tai file len (hoac keo-tha file/anh vao cay thu muc)">&#8679;</button>
+          <button class="mini" id="btnImportZip" title="Nhap ZIP - tu giai nen thanh 1 du an, tu xep danh muc">
+            <span class="ico-wrap"><span class="ico-file ico-zip" data-label="ZIP"></span></span>
+          </button>
+          <button class="mini accent" id="btnAiProject" title="AI tu tao du an: nhap mo ta (prompt), AI tu thiet ke va viet hoan chinh code cho toan bo du an (nhieu file neu can)">&#10024;</button>
+          <button class="mini" id="btnRefresh" title="Tai lai">&#8635;</button>
+        </div>
+      </div>
+      <div class="ai-build-bar" id="aiBuildBar" hidden>
+        <span class="status-pill" id="aiProjectStatus">dang tao...</span>
+        <button class="mini danger" id="btnAiProjectStop">Dung</button>
+      </div>
+      <div class="tree-drop" id="treeDropZone">
+        <div class="tree" id="tree"></div>
+        <div class="drop-overlay" id="treeDropHint">&#8681; Tha file / anh vao day de tai len du an</div>
+      </div>
+      <div class="side-foot">
+        <a href="#" id="btnOpenFolder">Danh muc du an</a>
+      </div>
+      <input type="file" id="fileInput" multiple hidden>
+      <input type="file" id="zipInput" accept=".zip" hidden>
+      <input type="file" id="imgInput" accept="image/*" multiple hidden>
+      <input type="file" id="externalFileInput" multiple hidden>
+    </aside>
+
+    <div class="drag-v" data-target="sidebar"></div>
+
+    <!-- ---- EDITOR ---- -->
+    <section class="editor-area">
+      <div class="tabs" id="tabs"></div>
+      <div class="editor-wrap">
+        <div id="editor"></div>
+        <div class="empty-state" id="emptyState">
+          <div class="es-logo">
+            <svg viewBox="0 0 64 64" width="72" height="72"><path d="M22 18 L12 32 L22 46" stroke="#58a6ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M42 18 L52 32 L42 46" stroke="#64e6a0" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <h2>HuyDaiXu CoderX</h2>
+          <p>Chon 1 file o cay thu muc ben trai, hoac mo chat AI de bat dau.</p>
+          <div class="es-keys">
+            <span><b>Ctrl S</b> luu</span>
+            <span><b>Ctrl Enter</b> chay file</span>
+            <span><b>Ctrl K</b> chat AI</span>
+          </div>
+        </div>
+      </div>
+      <div class="drag-h" data-target="terminal"></div>
+      <div class="terminal" id="terminal">
+        <div class="term-head">
+          <div class="term-tabs">
+            <button class="term-tab active" data-panel="out" id="termTabOut">TERMINAL</button>
+            <button class="term-tab" data-panel="shell" id="termTabShell">SHELL &#9679;</button>
+          </div>
+          <div class="term-actions" id="termActionsOut">
+            <span class="status-pill" id="termStatus">san sang</span>
+            <button class="mini" id="btnRun">&#9654; Chay</button>
+            <button class="mini accent" id="btnRunWeb" title="Chay web - mo preview that trong tab moi (html/css/js song)">&#127760; Chay web</button>
+            <button class="mini" id="btnStopRun" disabled>&#9632;</button>
+            <span class="sep-dot"></span>
+            <button class="mini agent-btn" id="btnAgent" title="AI tu doc du an, sua file, chay thu, lap lai den khi het loi (toi da vai vong)">&#128257; Agent: tu sua &amp; test</button>
+            <button class="mini agent-btn" id="btnAgentExec" title="AI tu go lenh (shell/python) va tu chay, lap lai den khi xong">&#9881; Agent: tu chay lenh</button>
+            <span class="status-pill" id="agentStatus" hidden></span>
+            <button class="mini" id="btnAgentStop" hidden>Dung agent</button>
+            <button class="mini" id="btnClearTerm">Xoa</button>
+          </div>
+          <div class="term-actions" id="termActionsShell" hidden>
+            <span class="status-pill" id="shellStatus">chua mo</span>
+            <button class="mini accent" id="btnShellNew">&#9654; Shell moi</button>
+            <button class="mini" id="btnShellClear">Xoa man hinh</button>
+            <button class="mini danger" id="btnShellClose">&#9632; Dong</button>
+          </div>
+        </div>
+        <pre class="term-body" id="termBody"><span class="dim">Chua chay gi. Mo 1 file roi bam Chay (Ctrl+Enter).</span></pre>
+        <div class="shell-wrap" id="shellWrap" hidden>
+          <pre class="term-body shell-output" id="shellOutput"><span class="dim">Bam "Shell moi" de mo 1 terminal that - go hoac dan lenh vao o duoi, Enter de chay. cd giua cac lenh van giu nguyen nhu terminal that.</span></pre>
+          <textarea class="shell-input" id="shellInput" rows="1" placeholder="go hoac dan lenh vao day... (Enter chay, Shift+Enter xuong dong, dan nhieu dong se chay luon)" spellcheck="false"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <div class="drag-v" data-target="chat"></div>
+
+    <!-- ---- AI CHAT ---- -->
+    <aside class="chat" id="chat">
+      <div class="chat-head">
+        <div class="chat-title">
+          <span class="pulse"></span> AI Assistant
+        </div>
+        <div class="chat-head-actions">
+          <button class="mini toggle" id="btnAutoApply" title="Khi AI tra loi xong, tu dong ghi code moi nhat trong khoi code vao file dang mo (khong can bam Ap dung)">
+            <span class="dot"></span>&#9889; Tu ap dung
+          </button>
+          <button class="mini" id="btnAttach" title="Gui file dang mo vao chat">&#128206; File</button>
+          <button class="mini" id="btnAttachProject" title="Gui toan bo du an vao chat de AI doc het cau truc code truoc khi tra loi - du an 500+ file se tu dong nen ZIP de khong bi ngat">&#128193; Ca du an</button>
+          <button class="mini" id="btnAttachImage" title="Dinh kem anh demo/mau giao dien de AI nhin va lam theo (toi da 6 anh)">&#128247; Anh demo</button>
+          <button class="mini" id="btnAttachExternal" title="Chon file BAT KY ngoai may (khong thuoc du an) de gui cho AI doc/phan tich - vd file log, du lieu, tai lieu... Co the keo-tha thang vao khung chat.">&#128194; File ngoai</button>
+          <button class="mini" id="btnChatHistory" title="Xem lai cac cuoc tro chuyen da luu">&#128337; Lich su</button>
+          <button class="mini" id="btnNewChat" title="Cuoc tro chuyen moi (cuoc hien tai se duoc luu vao Lich su)">+</button>
+        </div>
+      </div>
+
+      <div class="chat-ctx" id="chatCtx"></div>
+
+      <div class="messages" id="messages">
+        <div class="msg bot">
+          <div class="avatar bot">AI</div>
+          <div class="bubble">
+            <p>Chao ban 👋 Minh la tro ly trong FostaCode Studio.</p>
+            <p>Ban co the:</p>
+            <ul>
+              <li>Hoi bat ky van de code nao</li>
+              <li>Bam <b>&#128206; File</b> de gui file dang mo cho minh sua</li>
+              <li>Sau khi chay code bi loi, bam <b>Sua loi nay</b> o terminal</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="quick-row" id="quickRow">
+        <button class="chip" data-q="Giai thich file nay lam gi">Giai thich file</button>
+        <button class="chip" data-q="Tim loi va sua file nay">Sua loi</button>
+        <button class="chip" data-q="Toi uu code nay cho gon va nhanh hon">Toi uu</button>
+        <button class="chip" data-q="Viet unit test cho file nay">Viet test</button>
+        <button class="chip" id="chipWholeProject" data-attach-project="1" data-q="Doc toan bo du an va cho minh biet cau truc, muc dich cua tung file chinh">Ra soat ca du an</button>
+      </div>
+
+      <div class="composer">
+        <div class="attach-bar" id="attachBar" hidden></div>
+        <textarea id="input" rows="1" placeholder="Hoi AI bat cu dieu gi... (Enter gui, Shift+Enter xuong dong)"></textarea>
+        <div class="composer-foot">
+          <div class="cf-left">
+            <button class="mini ghost" id="btnAttach2">&#128206;</button>
+            <span class="hint" id="tokenHint"></span>
+          </div>
+          <div class="cf-right">
+            <button class="send" id="btnSend">
+              <svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 12l16-8-6 8 6 8-16-8z" fill="currentColor"/></svg>
+            </button>
+            <button class="send stop" id="btnStopChat" hidden>&#9632;</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ================= STATUS BAR (kieu VS Code) ================= -->
+  <footer class="statusbar" id="statusbar">
+    <div class="sb-left">
+      <span class="sb-seg sb-branch">
+        <svg viewBox="0 0 24 24" width="13" height="13"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span id="sbProject">demo</span>
+      </span>
+      <span class="sb-seg sb-rt" id="sbRuntimes"></span>
+    </div>
+    <div class="sb-right">
+      <button class="sb-seg sb-php" id="sbPhp" title="PHP Web Server">
+        <span class="sb-dot" id="sbPhpDot"></span>
+        <span id="sbPhpText">PHP server: tat</span>
+      </button>
+      <span class="sb-seg" id="sbLang">Plain Text</span>
+      <span class="sb-seg">UTF-8</span>
+      <span class="sb-seg sb-ver" id="sbVer">FostaCode Studio</span>
+    </div>
+  </footer>
+
+  <nav class="mobile-dock" id="mobileDock" aria-label="Điều hướng">
+<button type="button" data-mobile="files"><span>▦</span><small>Files</small></button>
+<button type="button" data-mobile="code" class="active"><span>‹/›</span><small>Code</small></button>
+<button type="button" data-mobile="run"><span>▶</span><small>Run</small></button>
+<button type="button" data-mobile="chat"><span>✦</span><small>AI Chat</small></button>
+</nav>
+<div class="toasts" id="toasts"></div>
+
+  <!-- ================= MODALS ================= -->
+  <div class="modal-mask" id="settingsModal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Cai dat API &amp; Model</h3>
+        <button class="mini" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Base URL <em>(chuan OpenAI, ket thuc bang /v1)</em></span>
+          <input id="setBaseUrl" placeholder="https://codex.fosta.app/v1">
+        </label>
+        <label class="field">
+          <span>API Key</span>
+          <div class="row">
+            <input id="setApiKey" type="password" placeholder="sk-...">
+            <button class="mini" id="btnTestConn">Test</button>
+          </div>
+          <small id="keyState" class="hint"></small>
+        </label>
+
+        <div class="grid2">
+          <label class="field"><span>Temperature</span>
+            <input id="setTemp" type="number" step="0.1" min="0" max="2">
+          </label>
+          <label class="field"><span>Max tokens</span>
+            <input id="setMax" type="number" step="256" min="256" max="200000">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>System prompt</span>
+          <textarea id="setSys" rows="5"></textarea>
+        </label>
+
+        <label class="check">
+          <input type="checkbox" id="setStream"> Hien chu theo tung tu (stream)
+        </label>
+
+        <div class="section-title">Danh sach model</div>
+        <div class="models-edit" id="modelsEdit"></div>
+        <div class="row">
+          <button class="mini" id="btnFetchModels">Lay danh sach model tu API</button>
+          <button class="mini" id="btnAddModel">+ Them model</button>
+        </div>
+        <p class="hint" id="connResult"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Huy</button>
+        <button class="btn primary" id="btnSaveSettings">Luu</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="promptModal" hidden>
+    <div class="modal small">
+      <div class="modal-head"><h3 id="promptTitle">Nhap</h3><button class="mini" data-close>✕</button></div>
+      <div class="modal-body">
+        <label class="field"><span id="promptLabel">Gia tri</span><input id="promptInput"></label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Huy</button>
+        <button class="btn primary" id="promptOk">Dong y</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="zipModeModal" hidden>
+    <div class="modal small">
+      <div class="modal-head"><h3>&#128230; Nhap ZIP</h3><button class="mini" data-close>✕</button></div>
+      <div class="modal-body">
+        <p class="hint">File <b id="zipModeFileName"></b> - chon cach xu ly:</p>
+        <button class="btn-choice" id="btnZipModeNew">
+          <b>&#128230; Tao du an moi</b>
+          <span>Giai nen thanh 1 du an rieng, khong dung cham gi den du an hien tai.</span>
+        </button>
+        <button class="btn-choice" id="btnZipModeEdit">
+          <b>&#128295; Sua source du an dang mo (<span id="zipModeCurrentName"></span>)</b>
+          <span>Giai nen DE THANG vao du an dang mo: file trung duong dan se bi GHI DE
+            bang ban trong ZIP, file khac cua du an van GIU NGUYEN (khong xoa).
+            Dung khi ban sua code o ngoai roi nen lai ZIP de cap nhat vao day.</span>
+        </button>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Huy</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="aiProjectModal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>&#10024; AI tu tao du an</h3>
+        <button class="mini" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">Mo ta y tuong du an ban muon co - AI se tu chon ngon ngu/cong nghe phu hop (neu ban
+          khong noi ro), tu thiet ke cau truc nhieu file va tu viet HOAN CHINH code cho tung file, lap lai
+          nhieu luot cho den khi xong ca du an.</p>
+        <label class="field">
+          <span>Ten du an <em>(bo trong de AI tu dat ten)</em></span>
+          <input id="aiProjName" placeholder="vd: todo-app, blog-php, game-ran-san-moi...">
+        </label>
+        <label class="field">
+          <span>Mo ta du an can tao</span>
+          <textarea id="aiProjPrompt" rows="6" placeholder="vd: Lam 1 trang web quan ly cong viec (to-do list) bang HTML/CSS/JS thuan, co them/sua/xoa/danh dau xong, luu vao localStorage, giao dien dep kieu toi gian..."></textarea>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="aiProjIntoCurrent"> Tao ngay trong du an hien tai (<span id="aiProjCurrentName"></span>) thay vi tao du an moi
+        </label>
+        <div class="ai-proj-drop drop-zone" id="aiProjDropZone">
+          <p class="hint">&#8681; Keo-tha anh mau giao dien / file tai lieu-du lieu vao day, hoac:</p>
+          <div class="ai-proj-attach-actions">
+            <button class="mini" type="button" id="btnAiProjAttachImage" title="Dinh kem anh mau giao dien de AI nhin va lam theo (toi da 6 anh)">&#128247; Anh mau</button>
+            <button class="mini" type="button" id="btnAiProjAttachFile" title="Dinh kem file ngoai (tai lieu, du lieu mau, spec...) de AI doc truoc khi tu viet du an">&#128194; File ngoai</button>
+          </div>
+          <div class="attach-bar" id="aiProjAttachBar" hidden></div>
+        </div>
+        <input type="file" id="aiProjImgInput" accept="image/*" multiple hidden>
+        <input type="file" id="aiProjFileInput" multiple hidden>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Huy</button>
+        <button class="btn primary" id="btnAiProjectGo">&#10024; Bat dau tao</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="projectsModal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Danh muc du an</h3>
+        <button class="mini" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="proj-import-row">
+          <input id="newProjName" placeholder="Ten du an moi (go roi bam Tao / Mo)">
+          <button class="mini" id="btnProjGo">Tao / Mo</button>
+          <button class="mini accent" id="btnProjImportZip">&#8679; Nhap ZIP</button>
+        </div>
+        <p class="hint">Nhap ZIP se tu giai nen thanh 1 du an rieng, tu doc file ben trong de xep vao dung danh muc (Web, Python, PHP, Node/JS, SQL...).</p>
+        <div class="proj-groups" id="projGroups"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Dong</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="chatHistoryModal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Lich su cuoc tro chuyen</h3>
+        <button class="mini" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">Moi lan bam "+" (cuoc tro chuyen moi) se tu dong luu lai cuoc hien tai vao day. Bam vao 1 muc de mo lai dung noi dung cuoc tro chuyen do.</p>
+        <div class="chat-hist-list" id="chatHistList"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Dong</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="ctx-menu" id="ctxMenu" hidden></div>
+</div>
+
+<script src="/vendor.js"></script>
+<script src="/app.js"></script>
+<script src="/php-panel.js"></script>
+<script src="/shell.js"></script>
+<script src="/agent-exec.js"></script>
+<script src="/agent-build.js"></script>
+<script src="/mobile.js"></script>
+</body>
+</html>

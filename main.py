@@ -1,325 +1,736 @@
-from pathlib import Path
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from dotenv import load_dotenv
-import os, json, zipfile, io, re, ast, subprocess, shutil, asyncio, logging
-from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-import httpx
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+FostaCode Studio - app Python chay local, giao dien web.
+Chat AI (chuan OpenAI) + trinh sua code kieu VS Code + chay thu + xuat zip.
+Chi dung thu vien chuan cua Python 3.8+.
+"""
 
-load_dotenv()
-BASE_DIR = Path(__file__).resolve().parent
-WORKSPACE = (BASE_DIR / "workspace").resolve()
-STATIC = BASE_DIR
-WORKSPACE.mkdir(exist_ok=True)
+import json
+import base64
+import hmac
+import mimetypes
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-API_BASE = os.getenv("FOSTA_BASE_URL", "https://codex.fosta.app/v1").rstrip("/")
-API_KEY = os.getenv("FOSTA_API_KEY", "sk-00eab046c62fd5b2-qjicy8ms7cgqorb0-89617763")
-MODEL = os.getenv("FOSTA_MODEL", "gpt-6.2-sol")
-MAX_FILE_BYTES = int(os.getenv("MAX_FILE_BYTES", "1000000"))
-MAX_FILES = int(os.getenv("MAX_FILES", "80"))
-PORT = int(os.getenv("PORT", "8000"))
-HOST = os.getenv("HOST", "0.0.0.0")
-PING_INTERVAL = max(30, int(os.getenv("PING_INTERVAL", "60")))
-KEEP_ALIVE = os.getenv("KEEP_ALIVE", "true").lower() in ("1", "true", "yes", "on")
-KEEP_ALIVE_URL = os.getenv("KEEP_ALIVE_URL", "").strip().rstrip("/")
-if not KEEP_ALIVE_URL:
-    KEEP_ALIVE_URL = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
-logger = logging.getLogger("huydaixu-coderx")
+import api_client, config, phpinstaller, phpserver, ptyshell, runner, workspace
 
-async def keep_alive_loop():
-    if not KEEP_ALIVE:
-        logger.info("Auto-ping đang tắt (KEEP_ALIVE=false).")
-        return
-    if not KEEP_ALIVE_URL:
-        logger.warning("Chưa có KEEP_ALIVE_URL/RENDER_EXTERNAL_URL; auto-ping chưa hoạt động.")
-        return
-    ping_url = KEEP_ALIVE_URL if KEEP_ALIVE_URL.endswith("/ping") else KEEP_ALIVE_URL + "/ping"
-    logger.info("Auto-ping bật: %s mỗi %s giây", ping_url, PING_INTERVAL)
-    await asyncio.sleep(8)  # Đợi web server khởi động xong.
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-        while True:
-            try:
-                response = await client.get(ping_url)
-                logger.info("Auto-ping: HTTP %s", response.status_code)
-            except Exception as exc:
-                logger.warning("Auto-ping thất bại: %s", exc)
-            await asyncio.sleep(PING_INTERVAL)
+APP_DIR = config.APP_DIR
+STATIC_DIR = APP_DIR
+EXPORT_DIR = os.path.join(APP_DIR, "exports")
+VERSION = "2.0.0-mobile"
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    task = asyncio.create_task(keep_alive_loop())
-    try:
-        yield
-    finally:
-        task.cancel()
+_LONE_SURROGATE_RE = re.compile(u"[\ud800-\udfff]")
+
+
+def _desurrogate(obj):
+    """Don sach surrogate UTF-16 'mo coi' (ky tu \\ud800-\\udfff khong co cap)
+    ngay khi nhan JSON tu trinh duyet. Chung thuong xuat hien khi JS (chuoi
+    UTF-16) cat mot chuoi dung giua 1 emoji 4-byte (vd 📢 🔊). Lam sach ngay
+    tu day de du lieu khong bi hong khi luu file / luu lich su chat, va de
+    khong lam crash cac buoc encode("utf-8") ve sau (loi 'surrogates not
+    allowed')."""
+    if isinstance(obj, str):
+        return _LONE_SURROGATE_RE.sub(u"\ufffd", obj)
+    if isinstance(obj, list):
+        return [_desurrogate(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _desurrogate(v) for k, v in obj.items()}
+    return obj
+
+
+MIME_EXTRA = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".map": "application/json",
+}
+
+
+def log(*a):
+    print("[fosta]", *a, flush=True)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "FostaCode/%s" % VERSION
+    protocol_version = "HTTP/1.0"
+
+    # ---------- helpers ----------
+    def _authorized(self):
+        password = os.environ.get("STUDIO_PASSWORD", "").strip()
+        on_render = bool(os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL"))
+        if on_render and not password:
+            self._send(503, json.dumps({"ok": False, "error": "Hay dat STUDIO_PASSWORD trong Render Environment truoc khi su dung."}),
+                       "application/json; charset=utf-8")
+            return False
+        if not password:
+            return True
         try:
-            await task
-        except asyncio.CancelledError:
+            scheme, token = self.headers.get("Authorization", "").split(" ", 1)
+            if scheme.lower() == "basic":
+                supplied = base64.b64decode(token).decode("utf-8").split(":", 1)[1]
+                if hmac.compare_digest(supplied, password):
+                    return True
+        except Exception:
+            pass
+        self._send(401, json.dumps({"ok": False, "error": "Can dang nhap."}),
+                   "application/json; charset=utf-8",
+                   {"WWW-Authenticate": 'Basic realm="HuyDaiXu CoderX", charset="UTF-8"'})
+        return False
+
+    def _send(self, code, body=b"", ctype="application/json; charset=utf-8", extra=None):
+        if isinstance(body, str):
+            try:
+                body = body.encode("utf-8")
+            except UnicodeEncodeError:
+                body = _LONE_SURROGATE_RE.sub(u"\ufffd", body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
             pass
 
-app = FastAPI(title="HuyDaixu CoderX", version="2.2.0", lifespan=lifespan)
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False), "application/json; charset=utf-8")
 
+    def _err(self, msg, code=400):
+        self._json({"ok": False, "error": str(msg)}, code)
 
-class ChatRequest(BaseModel):
-    message: str
-    history: list[dict] = []
-    project: str = "my-website"
-
-def safe_project(name: str) -> Path:
-    name = re.sub(r"[^a-zA-Z0-9._-]", "-", name or "my-website").strip(".-")[:60]
-    if not name: name = "my-website"
-    path = (WORKSPACE / name).resolve()
-    if WORKSPACE not in path.parents:
-        raise HTTPException(400, "Tên dự án không hợp lệ")
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-def safe_file(base: Path, rel: str) -> Path:
-    rel = rel.replace("\\", "/").lstrip("/")
-    if not rel or any(part in ("", ".", "..") for part in rel.split("/")):
-        raise HTTPException(400, "Đường dẫn file không hợp lệ")
-    target = (base / rel).resolve()
-    if base not in target.parents:
-        raise HTTPException(400, "Không được truy cập ngoài workspace")
-    return target
-
-SYSTEM_PROMPT = """Bạn là HuyDaixu CoderX, kỹ sư phần mềm cấp cao.
-Nhiệm vụ: tạo/sửa dự án thực tế, code đầy đủ, nhất quán, không viết ví dụ sơ sài.
-Luôn giữ tương thích với cấu trúc file hiện có được cung cấp trong ngữ cảnh.
-Khi cần tạo hoặc cập nhật file, hãy trả về DUY NHẤT một JSON object hợp lệ theo mẫu:
-{"message":"Tóm tắt ngắn bằng tiếng Việt","files":[{"path":"index.html","content":"toàn bộ nội dung file"}]}
-Không dùng markdown fence quanh JSON. Chỉ đưa các file cần tạo/cập nhật; mỗi file phải có nội dung hoàn chỉnh.
-Không được yêu cầu người dùng dán API key vào code. Không tự ý tạo file .env hoặc ghi bí mật.
-Ưu tiên giao diện responsive, code sạch, xử lý lỗi, bảo mật đầu vào. Không tuyên bố đã chạy thử nếu chưa có kết quả test.
-Nếu yêu cầu chỉ hỏi kiến thức, trả lời JSON với files=[] và message là câu trả lời."""
-
-async def fosta_post(endpoint: str, payload=None):
-    if not API_KEY:
-        raise HTTPException(503, "Chưa cấu hình FOSTA_API_KEY trong file .env")
-    headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(180.0)) as client:
+    def _body(self):
         try:
-            response = await client.post(f"{API_BASE}{endpoint}", headers=headers, json=payload or {})
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPStatusError as e:
-            detail = e.response.text[:1200]
-            raise HTTPException(e.response.status_code, f"Fosta API: {detail}")
-        except httpx.HTTPError as e:
-            raise HTTPException(502, f"Không kết nối được API: {e}")
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return b""
+        return self.rfile.read(length)
 
-def extract_result(data):
-    # Chat Completions format
-    try:
-        content = data["choices"][0]["message"]["content"]
-        if isinstance(content, list):
-            content = "".join(x.get("text", "") for x in content if isinstance(x, dict))
-        return content or ""
-    except (KeyError, IndexError, TypeError):
-        pass
-    # Responses API format
-    chunks = []
-    for item in data.get("output", []):
-        for part in item.get("content", []):
-            if part.get("type") in ("output_text", "text"):
-                chunks.append(part.get("text", ""))
-    if chunks: return "\n".join(chunks)
-    return data.get("message", "") or json.dumps(data, ensure_ascii=False)
-
-def parse_ai_payload(content):
-    raw = content.strip()
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
-    try:
-        obj = json.loads(raw)
-        if isinstance(obj, dict) and isinstance(obj.get("files", []), list):
-            return obj.get("message", "AI đã hoàn thành."), obj.get("files", [])
-    except json.JSONDecodeError:
-        pass
-    # Fallback: recognize fenced blocks with a file path in the fence label.
-    matches = re.findall(r"```(?:[\w.+-]+:)?([^\n`]+\.[\w.-]+)\n(.*?)```", content, re.S)
-    if matches:
-        return "AI trả về code theo định dạng dự phòng.", [{"path": p.strip(), "content": c} for p, c in matches]
-    return content, []
-
-@app.get("/")
-def home():
-    return FileResponse(STATIC / "index.html")
-
-
-@app.get("/style.css")
-def style_css():
-    return FileResponse(BASE_DIR / "style.css", media_type="text/css")
-
-@app.get("/app.js")
-def app_js():
-    return FileResponse(BASE_DIR / "app.js", media_type="application/javascript")
-
-@app.get("/ping")
-@app.get("/api/ping")
-def ping():
-    """Endpoint nhẹ để Render hoặc dịch vụ giám sát kiểm tra trạng thái."""
-    return {
-        "ok": True,
-        "service": "HuyDaixu CoderX",
-        "status": "alive",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-
-@app.get("/api/status")
-def status():
-    return {
-        "ok": True, "configured": bool(API_KEY), "model": MODEL,
-        "base_url": API_BASE, "host": HOST, "port": PORT,
-        "auto_ping": KEEP_ALIVE and bool(KEEP_ALIVE_URL),
-        "ping_interval_seconds": PING_INTERVAL,
-    }
-
-@app.get("/api/models")
-async def models():
-    if not API_KEY: raise HTTPException(503, "Chưa cấu hình API key trong .env")
-    headers = {"Authorization": f"Bearer {API_KEY}"}
-    async with httpx.AsyncClient(timeout=30) as client:
+    def _json_body(self):
+        raw = self._body()
+        if not raw:
+            return {}
         try:
-            r = await client.get(f"{API_BASE}/models", headers=headers)
-            r.raise_for_status()
-            return r.json()
-        except httpx.HTTPError as e:
-            raise HTTPException(502, str(e))
+            return _desurrogate(json.loads(raw.decode("utf-8")))
+        except Exception:
+            return {}
 
-@app.get("/api/usage")
-async def usage():
-    if not API_KEY: raise HTTPException(503, "Chưa cấu hình API key trong .env")
-    headers = {"Authorization": f"Bearer {API_KEY}"}
-    async with httpx.AsyncClient(timeout=30) as client:
+    def log_message(self, fmt, *args):
+        if os.environ.get("FOSTA_QUIET"):
+            return
+        log("%s %s" % (self.address_string(), fmt % args))
+
+    # ---------- routing ----------
+    def do_GET(self):
         try:
-            r = await client.get(f"{API_BASE}/usage", headers=headers)
-            r.raise_for_status()
-            return r.json()
-        except httpx.HTTPError as e:
-            raise HTTPException(502, str(e))
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            if path not in ("/ping", "/api/ping") and not self._authorized():
+                return
+            query = urllib.parse.parse_qs(parsed.query)
 
-@app.post("/api/chat")
-async def chat(req: ChatRequest):
-    project_dir = safe_project(req.project)
-    context_files = []
-    for p in sorted(project_dir.rglob("*")):
-        if p.is_file() and len(context_files) < MAX_FILES:
-            try:
-                rel = p.relative_to(project_dir).as_posix()
-                content = p.read_text("utf-8", errors="replace")
-                context_files.append({"path": rel, "content": content[:30000]})
-            except OSError: pass
-
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    if context_files:
-        messages.append({"role": "system", "content": "Các file hiện có của dự án (chỉ sửa khi cần):\n" + json.dumps(context_files, ensure_ascii=False)})
-    for item in req.history[-12:]:
-        role = item.get("role")
-        content = item.get("content")
-        if role in ("user", "assistant") and isinstance(content, str):
-            messages.append({"role": role, "content": content[:12000]})
-    messages.append({"role": "user", "content": req.message[:20000]})
-
-    payload = {"model": MODEL, "messages": messages, "temperature": 0.2}
-    data = await fosta_post("/chat/completions", payload)
-    content = extract_result(data)
-    message, generated = parse_ai_payload(content)
-    saved = []
-    if len(generated) > MAX_FILES:
-        raise HTTPException(413, "AI tạo quá số lượng file cho phép")
-    for item in generated:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not isinstance(item.get("content"), str):
-            continue
-        target = safe_file(project_dir, item["path"])
-        body = item["content"]
-        if len(body.encode("utf-8")) > MAX_FILE_BYTES:
-            raise HTTPException(413, f"File quá lớn: {item['path']}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body, encoding="utf-8")
-        saved.append({"path": item["path"].replace("\\", "/"), "bytes": len(body.encode("utf-8"))})
-    return {"ok": True, "message": message, "files": saved, "project": project_dir.name}
-
-@app.get("/api/files")
-def list_files(project: str = "my-website"):
-    base = safe_project(project)
-    result = []
-    for p in sorted(base.rglob("*")):
-        if p.is_file():
-            result.append({"path": p.relative_to(base).as_posix(), "bytes": p.stat().st_size})
-    return {"files": result}
-
-@app.get("/api/file")
-def get_file(path: str, project: str = "my-website"):
-    base = safe_project(project); target = safe_file(base, path)
-    if not target.is_file(): raise HTTPException(404, "Không tìm thấy file")
-    if target.stat().st_size > MAX_FILE_BYTES: raise HTTPException(413, "File quá lớn để xem")
-    return {"path": path, "content": target.read_text("utf-8", errors="replace")}
-
-@app.put("/api/file")
-def put_file(body: dict):
-    base = safe_project(str(body.get("project", "my-website")))
-    path = body.get("path"); content = body.get("content")
-    if not isinstance(path, str) or not isinstance(content, str): raise HTTPException(400, "Thiếu path/content")
-    if len(content.encode("utf-8")) > MAX_FILE_BYTES: raise HTTPException(413, "File quá lớn")
-    target = safe_file(base, path); target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    return {"ok": True}
-
-@app.delete("/api/file")
-def delete_file(path: str, project: str = "my-website"):
-    base = safe_project(project); target = safe_file(base, path)
-    if not target.is_file(): raise HTTPException(404, "Không tìm thấy file")
-    target.unlink()
-    return {"ok": True}
-
-@app.get("/api/preview/{project}/{file_path:path}")
-def preview(project: str, file_path: str = "index.html"):
-    base = safe_project(project); target = safe_file(base, file_path)
-    if not target.is_file(): raise HTTPException(404, "Không tìm thấy trang preview")
-    return FileResponse(target)
-
-@app.post("/api/test")
-def test_project(body: dict):
-    base = safe_project(str(body.get("project", "my-website")))
-    results = []
-    # Static syntax checks only: never execute generated project code on the host.
-    for p in sorted(base.rglob("*")):
-        if not p.is_file(): continue
-        ext = p.suffix.lower()
-        try:
-            if ext == ".py":
-                ast.parse(p.read_text("utf-8"))
-                results.append({"file": str(p.relative_to(base)), "ok": True, "message": "Python syntax OK"})
-            elif ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
-                run = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True, timeout=10)
-                results.append({"file": str(p.relative_to(base)), "ok": run.returncode == 0, "message": (run.stderr or "JavaScript syntax OK")[:1000]})
-            elif ext == ".php" and shutil.which("php"):
-                run = subprocess.run(["php", "-l", str(p)], capture_output=True, text=True, timeout=10)
-                results.append({"file": str(p.relative_to(base)), "ok": run.returncode == 0, "message": (run.stdout + run.stderr)[:1000]})
+            if path in ("/ping", "/api/ping"):
+                return self._json({"ok": True, "status": "alive", "service": "HuyDaiXu CoderX", "version": VERSION, "time": int(time.time())})
+            if path.startswith("/api/"):
+                return self._api_get(path, query)
+            if path == "/" or path == "/index.html":
+                return self._static("index.html")
+            if path.startswith("/vendor/"):
+                return self._static(path.lstrip("/"))
+            if path in ("/style.css", "/vendor.css", "/vendor.js", "/app.js", "/php-panel.js", "/shell.js", "/agent-exec.js", "/agent-build.js", "/mobile.js"):
+                return self._static(path.lstrip("/"))
+            if path.startswith("/download/"):
+                name = urllib.parse.unquote(path[len("/download/"):])
+                return self._download(name)
+            if path.startswith("/preview/"):
+                return self._preview(path[len("/preview/"):])
+            # mac dinh tra index (SPA)
+            return self._static("index.html")
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except ValueError as e:
+            return self._err(e, 400)
         except Exception as e:
-            results.append({"file": str(p.relative_to(base)), "ok": False, "message": str(e)})
-    return {"ok": all(x["ok"] for x in results), "checks": results, "note": "Chỉ kiểm tra cú pháp tĩnh; không thực thi code dự án."}
+            log("GET error:", e)
+            return self._err("Loi may chu: %s" % e, 500)
 
-@app.get("/api/export/{project}")
-def export_project(project: str):
-    base = safe_project(project)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in base.rglob("*"):
-            if p.is_file():
-                z.write(p, p.relative_to(base).as_posix())
-    buffer.seek(0)
-    return FileResponse if False else __import__("fastapi").responses.StreamingResponse(
-        buffer, media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{base.name}.zip"'}
-    )
+    def do_POST(self):
+        if not self._authorized():
+            return
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+
+            if path == "/api/chat":
+                return self._chat()
+            if path == "/api/upload":
+                return self._upload(query)
+            if path == "/api/import-zip":
+                return self._import_zip(query)
+            if not path.startswith("/api/"):
+                return self._err("Khong tim thay", 404)
+
+            data = self._json_body()
+            return self._api_post(path, data)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except ValueError as e:
+            return self._err(e, 400)
+        except Exception as e:
+            log("POST error:", e, traceback.format_exc(limit=3))
+            return self._err("Loi may chu: %s" % e, 500)
+
+    # ---------- static ----------
+    def _static(self, rel):
+        rel = rel.split("?")[0]
+        target = os.path.realpath(os.path.join(STATIC_DIR, rel))
+        if not target.startswith(os.path.realpath(STATIC_DIR)):
+            return self._err("Duong dan khong hop le", 403)
+        if not os.path.isfile(target):
+            return self._err("Khong tim thay file: %s" % rel, 404)
+        ext = os.path.splitext(target)[1].lower()
+        ctype = MIME_EXTRA.get(ext) or mimetypes.guess_type(target)[0] or "application/octet-stream"
+        with open(target, "rb") as f:
+            body = f.read()
+        self._send(200, body, ctype, {"Cache-Control": "no-cache" if ext in (".html", ".js", ".css") else "max-age=86400"})
+
+    def _download(self, name):
+        name = os.path.basename(name)
+        target = os.path.join(EXPORT_DIR, name)
+        if not os.path.isfile(target):
+            return self._err("File khong ton tai hoac da bi xoa", 404)
+        with open(target, "rb") as f:
+            body = f.read()
+        self._send(200, body, "application/zip", {
+            "Content-Disposition": 'attachment; filename="%s"' % name,
+            "Cache-Control": "no-store",
+        })
+
+    # ---------- live web preview (chay web - serve file that cho .html/.css/.js) ----------
+    def _preview(self, rel):
+        rel = urllib.parse.unquote(rel.split("?")[0])
+        try:
+            target = workspace.safe_path(rel)
+        except ValueError as e:
+            return self._err(e, 403)
+        if os.path.isdir(target):
+            idx = os.path.join(target, "index.html")
+            if not os.path.isfile(idx):
+                return self._err("Thu muc nay chua co index.html de chay web", 404)
+            target = idx
+        if not os.path.isfile(target):
+            return self._err("Khong tim thay file de chay: %s" % rel, 404)
+        ext = os.path.splitext(target)[1].lower()
+        ctype = MIME_EXTRA.get(ext) or mimetypes.guess_type(target)[0] or "application/octet-stream"
+        with open(target, "rb") as f:
+            body = f.read()
+        self._send(200, body, ctype, {"Cache-Control": "no-store"})
+
+    # ---------- API GET ----------
+    def _api_get(self, path, query):
+        cfg = config.load()
+
+        if path == "/api/projects":
+            return self._json({"ok": True, "items": workspace.list_projects()})
+
+        if path == "/api/state":
+            projects = []
+            try:
+                root = workspace.projects_root()
+                for name in sorted(os.listdir(root)):
+                    if os.path.isdir(os.path.join(root, name)):
+                        projects.append(name)
+            except Exception:
+                pass
+            return self._json({
+                "ok": True,
+                "version": VERSION,
+                "python": sys.version.split()[0],
+                "settings": config.public(cfg),
+                "projects": projects,
+                "runtimes": {
+                    "python": sys.version.split()[0],
+                    "node": _which_version(["node", "-v"]),
+                    "php": _which_version(["php", "-v"], first_line=True),
+                },
+                "php_available": phpserver.php_available(),
+            })
+
+        if path == "/api/tree":
+            rel = (query.get("path") or [""])[0]
+            return self._json({"ok": True, "path": rel, "items": workspace.tree(rel)})
+
+        if path == "/api/file":
+            rel = (query.get("path") or [""])[0]
+            return self._json({"ok": True, **workspace.read_file(rel)})
+
+        if path == "/api/project-context":
+            rel = (query.get("path") or [""])[0]
+            budget = (query.get("budget") or ["400000"])[0]
+            try:
+                budget = max(2000, min(int(budget), 1500000))
+            except ValueError:
+                budget = 400000
+            ctx = workspace.project_context(rel, budget_chars=budget)
+            return self._json({"ok": True, **ctx})
+
+        # ---------- nen ca du an thanh ZIP roi doc lai tu ZIP de gui AI ----------
+        # Dung cho du an lon (500+ file): khong bi gioi han/ngat boi so node khi
+        # duyet cay thu muc nhu /api/project-context, vi doc thang tu file .zip.
+        if path == "/api/project-context-zip":
+            rel = (query.get("path") or [""])[0]
+            try:
+                ctx = workspace.project_context_zip(rel)
+            except ValueError as e:
+                return self._err(e)
+            zip_name = ctx.pop("zip_name")
+            return self._json({"ok": True, "zip_name": zip_name,
+                               "zip_url": "/download/" + urllib.parse.quote(zip_name), **ctx})
+
+        if path == "/api/find-tests":
+            rel = (query.get("path") or [""])[0]
+            return self._json({"ok": True, "items": workspace.find_test_files(rel)})
+
+        if path == "/api/php/status":
+            rel = (query.get("path") or [""])[0]
+            try:
+                info = phpserver.status(rel)
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, **info, "available": phpserver.php_available()})
+
+        if path == "/api/php/list":
+            return self._json({"ok": True, "items": phpserver.list_all(),
+                               "available": phpserver.php_available()})
+
+        if path == "/api/php/detect":
+            return self._json({"ok": True, **phpinstaller.detect()})
+
+        if path == "/api/term/list":
+            return self._json({"ok": True, "items": ptyshell.list_sessions()})
+
+        if path == "/api/term/read":
+            sid = (query.get("id") or [""])[0]
+            cursor = (query.get("cursor") or ["0"])[0]
+            sess = ptyshell.get(sid)
+            if not sess:
+                return self._err("Phien terminal khong ton tai hoac da dong", 404)
+            data, new_cursor = sess.read_since(cursor)
+            return self._json({"ok": True, "data": data, "cursor": new_cursor,
+                               "alive": sess.alive, "exit_code": sess.exit_code})
+
+        if path == "/api/export-list":
+            items = []
+            if os.path.isdir(EXPORT_DIR):
+                for n in sorted(os.listdir(EXPORT_DIR), reverse=True)[:20]:
+                    full = os.path.join(EXPORT_DIR, n)
+                    if os.path.isfile(full):
+                        items.append({"name": n, "size": os.path.getsize(full),
+                                      "time": int(os.path.getmtime(full))})
+            return self._json({"ok": True, "items": items})
+
+        return self._err("Khong tim thay API: %s" % path, 404)
+
+    # ---------- API POST ----------
+    def _api_post(self, path, data):
+        cfg = config.load()
+
+        if path == "/api/settings":
+            patch = {}
+            for k in ("base_url", "model", "temperature", "max_tokens", "system_prompt", "stream", "models"):
+                if k in data:
+                    patch[k] = data[k]
+            if data.get("api_key"):
+                patch["api_key"] = str(data["api_key"]).strip()
+            if data.get("clear_api_key"):
+                patch["api_key"] = ""
+            saved = config.save(patch)
+            return self._json({"ok": True, "settings": config.public(saved)})
+
+        if path == "/api/models":
+            try:
+                models = api_client.list_models(cfg)
+            except api_client.ApiError as e:
+                return self._json({"ok": False, "error": e.message}, 200)
+            if models:
+                merged = []
+                seen = set()
+                for m in cfg.get("models") or []:
+                    if m["id"] not in {x["id"] for x in models}:
+                        merged.append(m)
+                for m in models:
+                    if m["id"] not in seen:
+                        seen.add(m["id"])
+                        merged.append(m)
+                config.save({"models": merged})
+            return self._json({"ok": True, "models": models})
+
+        if path == "/api/test-connection":
+            started = time.time()
+            try:
+                models = api_client.list_models(cfg)
+                return self._json({"ok": True, "count": len(models), "models": models,
+                                   "ms": int((time.time() - started) * 1000)})
+            except api_client.ApiError as e:
+                return self._json({"ok": False, "error": e.message, "status": e.status,
+                                   "ms": int((time.time() - started) * 1000)}, 200)
+
+        if path == "/api/tree":
+            return self._json({"ok": True, "items": workspace.tree(data.get("path", ""))})
+
+        if path == "/api/files-batch":
+            files = data.get("files") or []
+            if not isinstance(files, list) or not files:
+                return self._err("Thieu danh sach file")
+            results, errors = [], []
+            for item in files:
+                p = (item or {}).get("path", "")
+                c = (item or {}).get("content", "")
+                try:
+                    results.append(workspace.write_file(p, c, bool((item or {}).get("binary"))))
+                except Exception as e:
+                    errors.append({"path": p, "error": str(e)})
+            return self._json({"ok": not errors or bool(results), "written": results, "errors": errors})
+
+        if path == "/api/file":
+            if data.get("action") == "read":
+                return self._json({"ok": True, **workspace.read_file(data.get("path", ""))})
+            return self._json({"ok": True, **workspace.write_file(
+                data.get("path", ""), data.get("content", ""), bool(data.get("binary")))})
+
+        if path == "/api/mkdir":
+            return self._json({"ok": True, **workspace.mkdir(data.get("path", ""))})
+
+        if path == "/api/rename":
+            return self._json({"ok": True, **workspace.rename(data.get("path", ""), data.get("newPath", ""))})
+
+        if path == "/api/delete":
+            return self._json({"ok": True, **workspace.delete(data.get("path", ""))})
+
+        if path == "/api/project":
+            name = workspace.ensure_project(data.get("name"))
+            return self._json({"ok": True, "name": name, **workspace.detect_category(name)})
+
+        # ---------- xoa toan bo 1 du an ----------
+        if path == "/api/project-delete":
+            name = data.get("name", "")
+            try:
+                phpserver.stop(name)
+            except Exception:
+                pass
+            try:
+                info = workspace.delete_project(name)
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, **info})
+
+        if path == "/api/run":
+            res = runner.run(
+                data.get("path", ""),
+                args=data.get("args") or [],
+                stdin_text=data.get("stdin", ""),
+                timeout=data.get("timeout") or runner.DEFAULT_TIMEOUT,
+            )
+            return self._json({"ok": True, "result": res})
+
+        if path == "/api/zip":
+            zip_path, name = workspace.make_zip(data.get("path", ""))
+            return self._json({"ok": True, "name": name, "size": os.path.getsize(zip_path),
+                               "url": "/download/" + urllib.parse.quote(name)})
+
+        if path == "/api/php/start":
+            try:
+                info = phpserver.start(data.get("path", ""), data.get("port"))
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, **info})
+
+        if path == "/api/php/stop":
+            return self._json({"ok": True, **phpserver.stop(data.get("path", ""))})
+
+        if path == "/api/ai-fix":
+            return self._json({"ok": True})
+
+        # ---------- terminal tuong tac (PTY that - go/dan lenh nhu VS Code) ----------
+        if path == "/api/term/open":
+            try:
+                sess = ptyshell.open_session(data.get("path", ""), init_cmd=data.get("init_cmd"))
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, "id": sess.id, "cwd": workspace.rel_of(sess.cwd) or "."})
+
+        if path == "/api/term/write":
+            sid = data.get("id", "")
+            sess = ptyshell.get(sid)
+            if not sess:
+                return self._err("Phien terminal khong ton tai hoac da dong", 404)
+            try:
+                sess.write(data.get("data", ""))
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True})
+
+        if path == "/api/term/resize":
+            sess = ptyshell.get(data.get("id", ""))
+            if sess:
+                sess.resize(data.get("cols") or 120, data.get("rows") or 32)
+            return self._json({"ok": True})
+
+        if path == "/api/term/close":
+            ok = ptyshell.close_session(data.get("id", ""))
+            return self._json({"ok": ok})
+
+        # ---------- tu cai dat PHP ----------
+        if path == "/api/php/install":
+            info = phpinstaller.detect()
+            if info["installed"]:
+                return self._json({"ok": True, "already_installed": True, **info})
+            plan = phpinstaller.plan()
+            if not plan["ok"]:
+                return self._json({"ok": False, "error": plan["note"], "manager": None})
+            try:
+                sess = ptyshell.open_session("", init_cmd=plan["shell_cmd"])
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, "session_id": sess.id, "manager": plan["manager"],
+                               "cmd": plan["shell_cmd"], "note": plan["note"]})
+
+        # ---------- AI tu chay lenh / chay snippet python (vong agent) ----------
+        if path == "/api/exec":
+            try:
+                res = runner.run_command(data.get("cmd", ""), data.get("cwd", ""),
+                                         timeout=data.get("timeout") or runner.DEFAULT_TIMEOUT)
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, "result": res})
+
+        if path == "/api/exec-python":
+            try:
+                res = runner.run_python(data.get("code", ""), data.get("cwd", ""),
+                                        timeout=data.get("timeout") or runner.DEFAULT_TIMEOUT,
+                                        keep=bool(data.get("keep")))
+            except ValueError as e:
+                return self._err(e)
+            return self._json({"ok": True, "result": res})
+
+        return self._err("Khong tim thay API: %s" % path, 404)
+
+    # ---------- upload (raw body) ----------
+    def _upload(self, query):
+        rel = (query.get("path") or [""])[0]
+        name = os.path.basename((query.get("name") or ["upload.bin"])[0])
+        if not name:
+            return self._err("Thieu ten file")
+        target_rel = (rel.rstrip("/") + "/" + name) if rel else name
+        raw = self._body()
+        if len(raw) > 32 * 1024 * 1024:
+            return self._err("File qua lon (toi da 32MB)")
+        workspace.write_file(target_rel, _b64(raw), binary=True)
+        return self._json({"ok": True, "path": target_rel, "size": len(raw)})
+
+    # ---------- import ZIP (giai nen + phan tich danh muc) ----------
+    def _import_zip(self, query):
+        name = (query.get("name") or [""])[0]
+        # "into": ten du an DANG CO - neu truyen vao, giai nen DE THANG vao du an
+        # do (che do "sua source" bang ZIP moi hon) thay vi tao du an moi.
+        into = (query.get("into") or [""])[0].strip()
+        raw = self._body()
+        if not raw:
+            return self._err("Thieu noi dung file ZIP")
+        if len(raw) > 64 * 1024 * 1024:
+            return self._err("File ZIP qua lon (toi da 64MB)")
+        try:
+            meta = workspace.import_zip(raw, name, into=into or None)
+        except ValueError as e:
+            return self._err(e)
+        return self._json({"ok": True, **meta})
+
+    # ---------- chat (SSE) ----------
+    def _chat(self):
+        data = self._json_body()
+        cfg = config.load()
+        messages = data.get("messages") or []
+        if not isinstance(messages, list) or not messages:
+            return self._err("Thieu noi dung tin nhan")
+
+        model = data.get("model") or cfg.get("model")
+        system_prompt = (data.get("system_prompt") or cfg.get("system_prompt") or "").strip()
+        if system_prompt and not (messages and messages[0].get("role") == "system"):
+            messages = [{"role": "system", "content": system_prompt}] + messages
+
+        use_stream = bool(data.get("stream", cfg.get("stream", True)))
+        stopped = {"v": False}
+
+        if not use_stream:
+            try:
+                out = api_client.chat(cfg, messages, model=model,
+                                      temperature=data.get("temperature"),
+                                      max_tokens=data.get("max_tokens"))
+            except api_client.ApiError as e:
+                return self._json({"ok": False, "error": e.message, "status": e.status})
+            return self._json({"ok": True, "text": out["text"], "usage": out.get("usage"),
+                                "finish_reason": out.get("finish_reason")})
+
+        # stream
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def emit(obj):
+            # Du lieu "delta" den tu AI (qua SSE) co the chua surrogate UTF-16
+            # "mo coi" neu API nguon cat mot emoji 4-byte lam doi giua 2 chunk
+            # stream khac nhau. Phai don sach truoc khi json.dumps + encode,
+            # neu khong se nem UnicodeEncodeError ("surrogates not allowed")
+            # va bi bat o except Exception ben duoi, hien thi loi "Loi khi
+            # goi API" cho nguoi dung dau tien phai doc stacktrace nay.
+            obj = _desurrogate(obj)
+            try:
+                payload = ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+            except UnicodeEncodeError:
+                payload = ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8", "replace")
+            try:
+                self.wfile.write(payload)
+                self.wfile.flush()
+                return True
+            except (BrokenPipeError, ConnectionResetError):
+                stopped["v"] = True
+                return False
+
+        try:
+            gen = api_client.chat(cfg, messages, model=model,
+                                  temperature=data.get("temperature"),
+                                  max_tokens=data.get("max_tokens"),
+                                  stream=True, stop_flag=lambda: stopped["v"])
+            for chunk in gen:
+                if not emit(chunk):
+                    break
+            emit({"done": True})
+        except api_client.ApiError as e:
+            emit({"error": e.message, "status": e.status})
+            emit({"done": True})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            emit({"error": "Loi khi goi API: %s" % e})
+            emit({"done": True})
+
+
+def _b64(raw):
+    import base64
+    return base64.b64encode(raw).decode("ascii")
+
+
+def _which_version(cmd, first_line=False):
+    import shutil
+    import subprocess
+    if not shutil.which(cmd[0]):
+        return ""
+    try:
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+        text = out.stdout.decode("utf-8", "replace").strip()
+        line = text.splitlines()[0] if text else ""
+        if first_line:
+            m = re.search(r"PHP\s+([0-9.]+)", line)
+            return m.group(1) if m else line
+        return line
+    except Exception:
+        return ""
+
+
+def free_port(preferred=8688):
+    for port in [preferred, preferred + 1, preferred + 2, preferred + 3, preferred + 5, 8799, 8089, 0]:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            p = s.getsockname()[1]
+            s.close()
+            return p
+        except OSError:
+            continue
+    return 8688
+
+
+def _keep_alive():
+    """Ping lai dich vu moi 60 giay neu Render cap external URL."""
+    base = (os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if not base:
+        return
+    import urllib.request
+    def loop():
+        while True:
+            time.sleep(60)
+            try:
+                req = urllib.request.Request(base + "/ping", headers={"User-Agent": "CoderX-KeepAlive/1.0"})
+                urllib.request.urlopen(req, timeout=15).read(128)
+            except Exception as exc:
+                log("keep-alive:", exc)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def main():
+    render_port = os.environ.get("PORT")
+    no_open = "--no-open" in sys.argv or bool(render_port)
+    port = int(render_port) if render_port else 8688
+    for i, a in enumerate(sys.argv):
+        if a in ("--port", "-p") and i + 1 < len(sys.argv) and not render_port:
+            try: port = int(sys.argv[i + 1])
+            except ValueError: pass
+
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    os.makedirs(config.PROJECTS_DIR, exist_ok=True)
+    if not os.listdir(config.PROJECTS_DIR):
+        workspace.ensure_project("demo")
+        demo = os.path.join(config.PROJECTS_DIR, "demo", "hello.py")
+        if not os.path.exists(demo):
+            with open(demo, "w", encoding="utf-8") as f:
+                f.write('# -*- coding: utf-8 -*-\nprint("Xin chao tu HuyDaiXu CoderX!")\n')
+
+    if render_port:
+        host = "0.0.0.0"
+    else:
+        port = free_port(port) if "--strict-port" not in sys.argv else port
+        host = "127.0.0.1"
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+    url = "http://localhost:%d" % port
+    print("\nHuyDaiXu CoderX %s | bind %s:%s" % (VERSION, host, port), flush=True)
+    if not no_open:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    if render_port:
+        _keep_alive()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nDa dung.")
+    finally:
+        phpserver.stop_all()
+        ptyshell.close_all()
+        httpd.server_close()
 
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)
+    main()
