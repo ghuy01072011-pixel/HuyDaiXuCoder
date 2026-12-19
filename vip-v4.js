@@ -463,3 +463,225 @@
     boot();
   }
 })();
+
+/* ================= v4.1: REAL BROWSER PREVIEW BAR + SURGICAL PATCH ENGINE ================= */
+(function () {
+  "use strict";
+  const $ = (s, r) => (r || document).querySelector(s);
+  function App() { return window.FostaApp || {}; }
+  function toast(msg, kind) { if (App().toast) App().toast(msg, kind); }
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function currentProject() {
+    const el = $("#projectName");
+    return (el && el.textContent.trim()) || (App().state && App().state.project) || "demo";
+  }
+
+  /* ---- 1. Real Preview Browser Address Bar (Back / Forward / Home / Go) ---- */
+  function initBrowserBar() {
+    const frame = $("#previewFrame");
+    const urlInput = $("#previewUrlInput");
+    const btnBack = $("#btnPrevBack");
+    const btnFwd = $("#btnPrevFwd");
+    const btnHome = $("#btnPrevHome");
+    const btnGo = $("#btnPrevGo");
+    if (!frame || !urlInput) return;
+
+    function navigateTo(raw) {
+      let val = (raw || "").trim().replace(/^\/+/, "");
+      if (!val) return;
+      if (!val.startsWith("preview/") && !val.startsWith("http://") && !val.startsWith("https://")) {
+        const proj = currentProject();
+        if (!val.startsWith(proj + "/") && val !== proj && !val.includes("/")) {
+          val = proj + "/" + val;
+        }
+        urlInput.value = val;
+        frame.src = "/preview/" + val.split("/").map(encodeURIComponent).join("/") + "?v=" + Date.now();
+      } else if (val.startsWith("preview/")) {
+        const rel = val.slice("preview/".length);
+        urlInput.value = rel;
+        frame.src = "/" + val;
+      } else {
+        frame.src = val;
+      }
+    }
+
+    if (btnGo) btnGo.addEventListener("click", () => navigateTo(urlInput.value));
+    urlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); navigateTo(urlInput.value); }
+    });
+    if (btnBack) btnBack.addEventListener("click", () => {
+      try { frame.contentWindow.history.back(); } catch (e) { toast("Không thể quay lại"); }
+    });
+    if (btnFwd) btnFwd.addEventListener("click", () => {
+      try { frame.contentWindow.history.forward(); } catch (e) { toast("Không thể tiến tới"); }
+    });
+    if (btnHome) btnHome.addEventListener("click", () => {
+      const proj = currentProject();
+      navigateTo(proj + "/");
+    });
+
+    // Đồng bộ URL bar mỗi khi user bấm link (<a href="login.php">, submit form...) bên trong Preview!
+    frame.addEventListener("load", () => {
+      try {
+        const loc = frame.contentWindow.location.pathname || "";
+        if (loc.startsWith("/preview/")) {
+          urlInput.value = decodeURIComponent(loc.slice("/preview/".length));
+        } else if (loc.startsWith("/php-proxy/")) {
+          urlInput.value = decodeURIComponent(loc.slice("/php-proxy/".length));
+        }
+      } catch (e) { /* cross-origin safe */ }
+    });
+  }
+
+  /* ---- 2. Replit-style Surgical Patch Cards (SEARCH / REPLACE) ---- */
+  const PATCH_RE = /<<<<<<<\s*SEARCH\r?\n([\s\S]*?)\r?\n=======\r?\n([\s\S]*?)\r?\n>>>>>>>\s*REPLACE/g;
+
+  function renderDiffHtml(searchText, replaceText) {
+    const rem = (searchText || "").split("\n").map((l) => '<span class="d-rem">- ' + esc(l) + "</span>").join("");
+    const add = (replaceText || "").split("\n").map((l) => '<span class="d-add">+ ' + esc(l) + "</span>").join("");
+    return rem + add;
+  }
+
+  function resolvePatchPath(rawPath) {
+    let p = (rawPath || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const proj = currentProject();
+    if (proj && !p.startsWith(proj + "/")) p = proj + "/" + p;
+    return p;
+  }
+
+  async function applyPatchRequest(card, path, searchText, replaceText) {
+    const statusEl = card.querySelector(".vip-patch-status");
+    const applyBtn = card.querySelector("[data-patch-apply]");
+    const undoBtn = card.querySelector("[data-patch-undo]");
+    if (applyBtn) applyBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Đang áp dụng patch vào " + path + "...";
+    try {
+      const res = await fetch("/api/apply-patch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, search: searchText, replace: replaceText }),
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Không áp dụng được patch");
+      if (statusEl) {
+        statusEl.style.color = "#86efac";
+        statusEl.textContent = "✓ Đã sửa đúng dòng " + data.start_line + "–" + data.end_line +
+          " (+" + data.added_lines + " / -" + data.removed_lines + " dòng).";
+      }
+      if (undoBtn && data.backup_id) {
+        undoBtn.hidden = false;
+        undoBtn.dataset.backupId = String(data.backup_id);
+      }
+      toast("Đã sửa chính xác file " + path + " (dòng " + data.start_line + ")", "ok");
+      if (App().openFile) App().openFile(path);
+    } catch (e) {
+      if (applyBtn) applyBtn.disabled = false;
+      if (statusEl) {
+        statusEl.style.color = "#fca5a5";
+        statusEl.textContent = "✕ Lỗi: " + e.message;
+      }
+      toast("Lỗi patch: " + e.message, "bad");
+    }
+  }
+
+  function enhanceCodeBlockForPatch(codeBlock) {
+    if (!codeBlock || codeBlock.dataset.vipPatchChecked) return;
+    const raw = codeBlock.textContent || "";
+    if (!raw.includes("<<<<<<< SEARCH") || !raw.includes(">>>>>>> REPLACE")) return;
+    codeBlock.dataset.vipPatchChecked = "1";
+
+    // Tìm path=... từ header hoặc attribute của code block cha
+    const wrap = codeBlock.closest(".code-block, pre") || codeBlock;
+    const head = wrap.querySelector(".cb-head, .code-head, .cb-path");
+    let rawPath = "";
+    if (wrap.dataset && wrap.dataset.path) rawPath = wrap.dataset.path;
+    if (!rawPath && head) {
+      const m = (head.textContent || "").match(/([A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+)/);
+      if (m) rawPath = m[1];
+    }
+    const path = resolvePatchPath(rawPath);
+
+    let m;
+    PATCH_RE.lastIndex = 0;
+    const patches = [];
+    while ((m = PATCH_RE.exec(raw)) !== null) {
+      patches.push({ search: m[1], replace: m[2] });
+    }
+    if (!patches.length) return;
+
+    const frag = document.createDocumentFragment();
+    patches.forEach((p, idx) => {
+      const card = document.createElement("div");
+      card.className = "vip-patch-card";
+      card.innerHTML =
+        '<div class="vip-patch-head">' +
+          '<span>🔧 <b>Sửa nhanh (Patch ' + (idx + 1) + '):</b> <code>' + esc(path || "(chưa rõ file)") + '</code></span>' +
+          '<div style="display:flex;gap:6px">' +
+            '<button type="button" class="mini accent" data-patch-apply>⚡ Áp dụng</button>' +
+            '<button type="button" class="mini danger" data-patch-undo hidden>↺ Hoàn tác</button>' +
+            '<button type="button" class="mini" data-patch-open>Mở file</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="vip-patch-diff">' + renderDiffHtml(p.search, p.replace) + '</div>' +
+        '<div class="vip-patch-status">Sẵn sàng sửa đúng đoạn thay đổi (không ghi đè phần còn lại của file).</div>';
+
+      const applyBtn = card.querySelector("[data-patch-apply]");
+      const undoBtn = card.querySelector("[data-patch-undo]");
+      const openBtn = card.querySelector("[data-patch-open]");
+
+      applyBtn.addEventListener("click", () => {
+        if (!path) { toast("Không xác định được đường dẫn file để sửa", "warn"); return; }
+        applyPatchRequest(card, path, p.search, p.replace);
+      });
+      undoBtn.addEventListener("click", async () => {
+        const bid = Number(undoBtn.dataset.backupId || 0);
+        if (!bid) return;
+        try {
+          await fetch("/api/history/restore", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: bid }),
+          });
+          toast("Đã hoàn tác file " + path, "ok");
+          if (App().openFile) App().openFile(path);
+        } catch (err) { toast("Lỗi hoàn tác: " + err.message, "bad"); }
+      });
+      openBtn.addEventListener("click", () => {
+        if (path && App().openFile) App().openFile(path);
+      });
+
+      frag.appendChild(card);
+    });
+
+    wrap.style.display = "none";
+    wrap.parentNode.insertBefore(frag, wrap.nextSibling);
+  }
+
+  function initPatchObserver() {
+    const msgs = $("#messages");
+    if (!msgs) return;
+    const scan = () => {
+      msgs.querySelectorAll("pre code").forEach(enhanceCodeBlockForPatch);
+    };
+    scan();
+    const obs = new MutationObserver(() => {
+      clearTimeout(window.__vipPatchScanT);
+      window.__vipPatchScanT = setTimeout(scan, 180);
+    });
+    obs.observe(msgs, { childList: true, subtree: true });
+  }
+
+  function bootV41() {
+    initBrowserBar();
+    initPatchObserver();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootV41);
+  } else {
+    bootV41();
+  }
+})();

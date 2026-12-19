@@ -702,11 +702,30 @@
     return anyHtml;
   }
 
+  function findPhpInTree(nodes, preferIndex) {
+    let anyPhp = null;
+    for (const n of (nodes || [])) {
+      if (n.type === "file" && /\.(php|phtml)$/i.test(n.name)) {
+        if (preferIndex && n.name.toLowerCase() === "index.php") return n.path;
+        if (!anyPhp) anyPhp = n.path;
+      }
+    }
+    for (const n of (nodes || [])) {
+      if (n.type === "dir") {
+        const found = findPhpInTree(n.children, preferIndex);
+        if (found && preferIndex && found.toLowerCase().endsWith("/index.php")) return found;
+        if (found && !anyPhp) anyPhp = found;
+      }
+    }
+    return anyPhp;
+  }
+
   async function runWeb() {
     let target = null;
-    if (state.active && /\.(html?)$/i.test(state.active)) target = state.active;
-    if (!target) target = findHtmlInTree(state.tree, true);
-    if (!target) { toast("Du an nay chua co file .html nao de preview", "warn"); return; }
+    // v4.1 FIX: Uu tien MO DUNG FILE dang chon (ke ca login.php, register.php, client/index.php...) thay vi ep ve index.html!
+    if (state.active && /\.(html?|php|phtml)$/i.test(state.active)) target = state.active;
+    if (!target) target = findHtmlInTree(state.tree, true) || findPhpInTree(state.tree, true);
+    if (!target) { toast("Du an nay chua co file .html hoac .php nao de preview", "warn"); return; }
     if (state.dirty[target]) {
       const t = state.tabs.find((x) => x.path === target);
       if (t) { try { await api("/api/file", { path: target, content: t.content }); state.dirty[target] = false; } catch (e) { toast("Khong luu duoc file truoc preview: " + e.message, "bad"); return; } }
@@ -714,8 +733,15 @@
     const url = "/preview/" + target.split("/").map(encodeURIComponent).join("/") + "?v=" + Date.now();
     const frame = document.getElementById("previewFrame");
     const modal = document.getElementById("previewModal");
-    if (frame && modal) { frame.src = url; modal.hidden = false; }
-    else window.open(url, "_blank", "noopener");
+    const urlBar = document.getElementById("previewUrlInput");
+    if (urlBar) urlBar.value = target;
+    if (frame && modal) {
+      frame.src = url;
+      modal.hidden = false;
+      frame.dataset.currentTarget = target;
+    } else {
+      window.open(url, "_blank", "noopener");
+    }
     toast("Dang preview: " + target, "ok");
   }
 

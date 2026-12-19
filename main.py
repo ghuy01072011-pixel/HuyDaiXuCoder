@@ -23,7 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import api_client, background_agent, config, phpinstaller, phpserver, ptyshell, runner, security, studio_db, templates, workspace
+import http.client
+import api_client, background_agent, config, patch_engine, phpinstaller, phpserver, ptyshell, runner, security, studio_db, templates, workspace
 
 APP_DIR = config.APP_DIR
 STATIC_DIR = APP_DIR
@@ -186,7 +187,9 @@ class Handler(BaseHTTPRequestHandler):
                 rel = (query.get("path") or [""])[0]
                 return self._download_file(rel)
             if path.startswith("/preview/"):
-                return self._preview(path[len("/preview/"):])
+                return self._preview(path[len("/preview/"):], parsed.query, method="GET")
+            if path.startswith("/php-proxy/"):
+                return self._preview(path[len("/php-proxy/"):], parsed.query, method="GET")
             # mac dinh tra index (SPA)
             return self._static("index.html")
         except (BrokenPipeError, ConnectionResetError):
@@ -217,6 +220,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._upload(query)
             if path == "/api/import-zip":
                 return self._import_zip(query)
+            if path.startswith("/preview/"):
+                return self._preview(path[len("/preview/"):], parsed.query, method="POST")
+            if path.startswith("/php-proxy/"):
+                return self._preview(path[len("/php-proxy/"):], parsed.query, method="POST")
             if not path.startswith("/api/"):
                 return self._err("Khong tim thay", 404)
 
@@ -269,55 +276,152 @@ class Handler(BaseHTTPRequestHandler):
             "Cache-Control": "no-store",
         })
 
-    # ---------- live web preview (chay web - serve file that cho .html/.css/.js) ----------
-    def _preview(self, rel):
-        rel = urllib.parse.unquote(rel.split("?")[0])
+    # ---------- live web preview (v4.1: real PHP reverse-proxy + exact file routing) ----------
+    def _proxy_to_php(self, proj_name, sub_path, raw_query, method="GET"):
+        info = phpserver.start(proj_name)
+        port = info["port"]
+        target_path = "/" + sub_path.lstrip("/")
+        if raw_query:
+            target_path += "?" + raw_query
+        body = self._body() if method == "POST" else b""
+        fwd_headers = {
+            "Host": "127.0.0.1:%d" % port,
+            "Connection": "close",
+        }
+        for hk in ("Content-Type", "Accept", "Cookie", "User-Agent", "Accept-Language"):
+            val = self.headers.get(hk)
+            if val:
+                fwd_headers[hk] = val
+        if method == "POST":
+            fwd_headers["Content-Length"] = str(len(body))
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        try:
+            conn.request(method, target_path, body=body if method == "POST" else None, headers=fwd_headers)
+            resp = conn.getresponse()
+            resp_body = resp.read()
+            status = resp.status
+            extra = {"Cache-Control": "no-store"}
+            ctype = resp.getheader("Content-Type") or "text/html; charset=utf-8"
+            loc = resp.getheader("Location")
+            if loc:
+                if loc.startswith("http://127.0.0.1:%d/" % port):
+                    loc = loc[len("http://127.0.0.1:%d/" % port):]
+                if loc.startswith("/"):
+                    extra["Location"] = "/preview/" + urllib.parse.quote(proj_name) + loc
+                elif not loc.startswith(("http://", "https://")):
+                    base_dir = os.path.dirname("/" + sub_path.lstrip("/"))
+                    joined = os.path.normpath(os.path.join(base_dir, loc)).replace("\\", "/")
+                    extra["Location"] = "/preview/" + urllib.parse.quote(proj_name) + ("" if joined.startswith("/") else "/") + joined
+                else:
+                    extra["Location"] = loc
+            # Forward Set-Cookie for real PHP sessions inside preview!
+            raw_cookies = resp.headers.get_all("Set-Cookie") or []
+            if raw_cookies:
+                rewritten = []
+                for sc in raw_cookies:
+                    sc = re.sub(r";\s*Path=[^;]*", "; Path=/", sc, flags=re.IGNORECASE)
+                    if "path=" not in sc.lower():
+                        sc += "; Path=/"
+                    rewritten.append(sc)
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.send_header("Connection", "close")
+                for k, v in extra.items():
+                    self.send_header(k, v)
+                for sc in rewritten:
+                    self.send_header("Set-Cookie", sc)
+                for hk, hv in security.SECURITY_HEADERS.items():
+                    self.send_header(hk, hv)
+                self.end_headers()
+                try:
+                    self.wfile.write(resp_body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+            self._send(status, resp_body, ctype, extra)
+        finally:
+            conn.close()
+
+    def _php_static_fallback(self, rel, raw_html):
+        """Khi may chu chua cai PHP, hien thi bo cuc HTML cua file .php va giu nguyen
+        moi nut/link (vd login.php, register.php) de chuyen trang dung file thay vi quay ve index."""
+        # Giu nguyen cac chuoi <?= htmlspecialchars(...) ?> thanh placeholder ngan de bo cuc sach se
+        cleaned = re.sub(r"<\?=.*?\?>", "", raw_html, flags=re.DOTALL)
+        cleaned = re.sub(r"<\?php.*?\?>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        banner = (
+            "<div style='background:#1e1b4b;color:#e0e7ff;padding:7px 14px;font:12px/1.4 system-ui,sans-serif;"
+            "border-bottom:1px solid #4c1d95;display:flex;justify-content:space-between;align-items:center;"
+            "position:sticky;top:0;z-index:99999'>"
+            "<span><b>PHP Static Preview:</b> <code>" + rel.replace("<", "&lt;").replace(">", "&gt;") + "</code>"
+            " (May chu chua cai PHP nen dang xem giao dien HTML; link & nut van chuyen trang binh thuong)</span>"
+            "</div>"
+        )
+        if re.search(r"<body[^>]*>", cleaned, flags=re.IGNORECASE):
+            cleaned = re.sub(r"(<body[^>]*>)", r"\1" + banner, cleaned, count=1, flags=re.IGNORECASE)
+        else:
+            cleaned = banner + cleaned
+        return cleaned.encode("utf-8", "replace")
+
+    def _preview(self, rel, raw_query="", method="GET"):
+        rel = urllib.parse.unquote((rel or "").split("?")[0]).replace("\\", "/").lstrip("/")
         try:
             target = workspace.safe_path(rel)
         except ValueError as e:
             return self._err(e, 403)
+
+        parts = [x for x in rel.split("/") if x]
+        proj_name = parts[0] if parts else ""
+        sub_path = "/".join(parts[1:]) if len(parts) > 1 else ""
+
+        # Neu la thu muc -> uu tien index.php (neu co PHP) hoac index.html
         if os.path.isdir(target):
-            idx = os.path.join(target, "index.html")
-            if not os.path.isfile(idx):
-                return self._err("Thu muc nay chua co index.html de chay web", 404)
-            target = idx
+            if os.path.isfile(os.path.join(target, "index.php")):
+                target = os.path.join(target, "index.php")
+                sub_path = (sub_path.rstrip("/") + "/index.php").lstrip("/")
+            elif os.path.isfile(os.path.join(target, "index.html")):
+                target = os.path.join(target, "index.html")
+                sub_path = (sub_path.rstrip("/") + "/index.html").lstrip("/")
+            else:
+                return self._err("Thu muc '%s' chua co index.php hoac index.html de chay web" % rel, 404)
+
+        ext = os.path.splitext(target)[1].lower()
+
+        # Neu may co PHP va file la .php/.phtml (hoac du an PHP) -> reverse proxy qua php -S that su!
+        if ext in (".php", ".phtml") and proj_name and phpserver.php_available():
+            try:
+                return self._proxy_to_php(proj_name, sub_path or os.path.basename(target), raw_query, method=method)
+            except Exception as e:
+                log("PHP proxy error:", e)
+
         if not os.path.isfile(target):
-            # Fallback thông minh: nếu không tìm thấy file yêu cầu, tìm file .html khác trong cùng dự án
-            parts = [x for x in rel.replace("\\", "/").split("/") if x]
-            proj_name = parts[0] if parts else ""
-            if proj_name:
-                try:
-                    proj_dir = workspace.safe_path(proj_name)
-                    if os.path.isdir(proj_dir):
-                        for root_d, _, fnames in os.walk(proj_dir):
-                            for fn in sorted(fnames):
-                                if fn.lower().endswith((".html", ".htm")):
-                                    alt = os.path.join(root_d, fn)
-                                    rel_alt = os.path.relpath(alt, workspace.projects_root()).replace("\\", "/")
-                                    with open(alt, "rb") as f:
-                                        return self._send(200, f.read(), "text/html; charset=utf-8", {"Cache-Control": "no-store", "X-Fallback-File": rel_alt})
-                except Exception:
-                    pass
+            # TUYET DOI KHONG tu dong chuyen ve index.html khi nguoi dung bam vao 1 file cu the (vd login.php)!
+            esc_rel = rel.replace("<", "&lt;").replace(">", "&gt;")
             html_err = (
                 "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'>"
-                "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
-                "<title>Chua co file preview</title>"
-                "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#e2e8f0;"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>Khong tim thay " + esc_rel + "</title>"
+                "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090b10;color:#f3f4f6;"
                 "font-family:system-ui,-apple-system,sans-serif;padding:24px;box-sizing:border-box}"
-                ".card{max-width:520px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;box-shadow:0 20px 50px rgba(0,0,0,.4)}"
-                "h1{margin:0 0 10px;font-size:20px;color:#38bdf8}p{margin:8px 0;line-height:1.6;color:#cbd5e1}"
-                "code{background:#0f172a;padding:2px 6px;border-radius:6px;color:#86efac}"
-                "button{margin-top:14px;padding:10px 18px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer}"
+                ".card{max-width:520px;background:#121620;border:1px solid #31394f;border-radius:16px;padding:28px}"
+                "h1{margin:0 0 10px;font-size:20px;color:#f472b6}p{margin:8px 0;line-height:1.6;color:#cbd5e1}"
+                "code{background:#090b10;padding:2px 6px;border-radius:6px;color:#c4b5fd}"
+                "button{margin-top:14px;padding:9px 16px;border:0;border-radius:9px;background:#8b5cf6;color:#fff;font-size:13px;font-weight:600;cursor:pointer;margin-right:8px}"
                 "</style></head><body><div class='card'>"
-                "<h1>Chua tim thay file HTML de chay</h1>"
-                "<p>Khong tim thay <code>" + rel.replace("<", "&lt;").replace(">", "&gt;") + "</code> trong thu muc du an.</p>"
-                "<p>Hay bam <b>+</b> tao <code>index.html</code> hoac nhan AI: <b>Tao full web mau</b> de IDE tu dong tao day du cau truc file roi bam <b>Chay web</b> lai.</p>"
-                "<p style='font-size:13px;color:#94a3b8'>Luu y: tren Render Free, file tao sau khi deploy co the bi xoa khi server restart/sleep.</p>"
-                "<button onclick='location.reload()'>Tai lai preview</button>"
+                "<h1>404 - Khong tim thay file</h1>"
+                "<p>Khong tim thay <code>" + esc_rel + "</code> trong du an.</p>"
+                "<p>He thong giu nguyen duong dan (khong tu dong quay ve index) de ban de kiem tra loi lien ket.</p>"
+                "<button onclick='history.back()'>&#8592; Quay lai</button>"
+                "<button onclick='location.reload()'>&#8635; Tai lai</button>"
                 "</div></body></html>"
             ).encode("utf-8")
             return self._send(404, html_err, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
-        ext = os.path.splitext(target)[1].lower()
+
+        if ext in (".php", ".phtml"):
+            with open(target, "r", encoding="utf-8", errors="replace") as f:
+                raw_php = f.read()
+            return self._send(200, self._php_static_fallback(rel, raw_php), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+
         ctype = MIME_EXTRA.get(ext) or mimetypes.guess_type(target)[0] or "application/octet-stream"
         with open(target, "rb") as f:
             body = f.read()
@@ -687,6 +791,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/chat-session":
             studio_db.save_chat_session(data.get("id"), data.get("title"), data.get("messages"), data.get("project", ""))
             return self._json({"ok": True})
+
+        if path == "/api/apply-patch":
+            rel_p = str(data.get("path") or "")
+            srch = str(data.get("search") or "")
+            repl = str(data.get("replace") or "")
+            if not rel_p or not srch:
+                return self._err("Thieu path hoac noi dung SEARCH")
+            res = patch_engine.apply_patch(rel_p, srch, repl)
+            return self._json({"ok": True, **res})
 
         if path == "/api/chat-session/delete":
             return self._json({"ok": studio_db.delete_chat_session(data.get("id", ""))})

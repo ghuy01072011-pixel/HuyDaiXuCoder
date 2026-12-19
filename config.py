@@ -10,7 +10,7 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 ENV_PATH = os.path.join(APP_DIR, ".env")
 PROJECTS_DIR = os.path.join(APP_DIR, "projects")
-VERSION = "v4.0.0-vip"
+VERSION = "v4.1.0-vip"
 
 
 def _load_dotenv():
@@ -50,9 +50,18 @@ DEFAULT_SYSTEM_PROMPT = (
     "QUY TAC BAT BUOC (TUYET DOI KHONG VI PHAM):\n"
     "1. Neu tin nhan co khoi '=== NGU CANH DU AN ===' chua cac file dang '=== FILE: duong/dan ===', "
     "hay DOC KY TAT CA file trong du an truoc khi sua hoac tao moi de giu dong bo HTML/CSS/JS/PHP/Python/API.\n"
-    "2. Khi sua hoac tao file, BAT BUOC xuat FULL CODE DAY DU 100% cua tung file. "
-    "TUYET DOI KHONG DUOC rut gon, KHONG dung '...', '// ...', '/* phan con lai giu nguyen */', "
-    "'<!-- rest of code -->' hay bat ky ghi chu cat bot nao. Code phai day du tu dong dau den dong cuoi.\n"
+    "2. CHE DO SUA THONG MINH NHU REPLIT/CURSOR:\n"
+    "   - Neu nguoi dung yeu cau sua NHO / sua dung 1 cho / 1 nut / 1 ham / 1 dong trong file DA CO: "
+    "UU TIEN dung khoi PATCH chinh xac (chi gui dung doan bi thay doi, KHONG ghi lai ca file!):\n"
+    "     ```patch path=\"duong/dan/file.ext\"\n"
+    "     <<<<<<< SEARCH\n"
+    "     (copy CHINH XAC tung ky tu cua cac dong code cu)\n"
+    "     =======\n"
+    "     (code moi thay the)\n"
+    "     >>>>>>> REPLACE\n"
+    "     ```\n"
+    "   - Chi xuat FULL CODE DAY DU 100% khi TAO FILE MOI hoac khi nguoi dung yeu cau viet lai toan bo file. "
+    "Khi xuat FULL CODE, TUYET DOI KHONG rut gon, KHONG dung '...' hay '<!-- rest -->'.\n"
     "3. Moi file phai nam trong MOT khoi code rieng theo dung dinh dang: "
     "```<ngon_ngu> path=\"duong/dan/file.ext\" (vi du: ```php path=\"client/index.php\", "
     "```html path=\"index.html\", ```css path=\"assets/css/style.css\", ```js path=\"assets/js/app.js\"). "
