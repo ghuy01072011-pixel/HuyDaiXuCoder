@@ -23,12 +23,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import api_client, background_agent, config, phpinstaller, phpserver, ptyshell, runner, workspace
+import api_client, background_agent, config, phpinstaller, phpserver, ptyshell, runner, security, studio_db, templates, workspace
 
 APP_DIR = config.APP_DIR
 STATIC_DIR = APP_DIR
 EXPORT_DIR = os.path.join(APP_DIR, "exports")
-VERSION = "v3.3.0-pro"
+VERSION = config.VERSION
 START_TIME = time.time()
 PING_STATS = {"count": 0, "last_ok": None, "last_at": None, "last_error": "", "target": "", "interval": 60}
 
@@ -63,11 +63,11 @@ MIME_EXTRA = {
 
 
 def log(*a):
-    print("[fosta]", *a, flush=True)
+    print("[coderx]", *[security.redact(str(x)) for x in a], flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "FostaCode/%s" % VERSION
+    server_version = "HuyDaiXuCoderX/%s" % VERSION
     protocol_version = "HTTP/1.0"
 
     # ---------- helpers ----------
@@ -104,6 +104,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
+        for hk, hv in security.SECURITY_HEADERS.items():
+            if not extra or hk not in extra:
+                self.send_header(hk, hv)
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -174,11 +177,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path.startswith("/vendor/"):
                 return self._static(path.lstrip("/"))
-            if path in ("/style.css", "/vendor.css", "/vendor.js", "/app.js", "/php-panel.js", "/shell.js", "/agent-exec.js", "/agent-build.js", "/mobile.js"):
+            if path in ("/style.css", "/vendor.css", "/vendor.js", "/app.js", "/php-panel.js", "/shell.js", "/agent-exec.js", "/agent-build.js", "/mobile.js", "/vip-v4.css", "/vip-v4.js"):
                 return self._static(path.lstrip("/"))
             if path.startswith("/download/"):
                 name = urllib.parse.unquote(path[len("/download/"):])
                 return self._download(name)
+            if path == "/download-file":
+                rel = (query.get("path") or [""])[0]
+                return self._download_file(rel)
             if path.startswith("/preview/"):
                 return self._preview(path[len("/preview/"):])
             # mac dinh tra index (SPA)
@@ -198,6 +204,12 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             query = urllib.parse.parse_qs(parsed.query)
+            if not security.check_same_origin(self.headers):
+                return self._err("Yeu cau bi tu choi (CSRF protection).", 403)
+            ip = self.client_address[0] if self.client_address else "local"
+            grp = "chat" if path == "/api/chat" else "agent" if path.startswith("/api/agent/") else "exec" if path.startswith("/api/exec") else "upload" if path in ("/api/upload", "/api/import-zip") else "api"
+            if not security.allow_request(ip, grp):
+                return self._err("Gui qua nhieu yeu cau, vui long thu lai sau it giay (429).", 429)
 
             if path == "/api/chat":
                 return self._chat()
@@ -240,6 +252,19 @@ class Handler(BaseHTTPRequestHandler):
         with open(target, "rb") as f:
             body = f.read()
         self._send(200, body, "application/zip", {
+            "Content-Disposition": 'attachment; filename="%s"' % name,
+            "Cache-Control": "no-store",
+        })
+
+    def _download_file(self, rel):
+        target = workspace.safe_path(rel)
+        if not os.path.isfile(target):
+            return self._err("File khong ton tai", 404)
+        name = os.path.basename(target)
+        ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
+        with open(target, "rb") as f:
+            body = f.read()
+        self._send(200, body, ctype, {
             "Content-Disposition": 'attachment; filename="%s"' % name,
             "Cache-Control": "no-store",
         })
@@ -406,6 +431,35 @@ class Handler(BaseHTTPRequestHandler):
                                       "time": int(os.path.getmtime(full))})
             return self._json({"ok": True, "items": items})
 
+        if path == "/api/search":
+            proj = (query.get("project") or [""])[0]
+            q = (query.get("q") or [""])[0]
+            content_flag = (query.get("content") or ["0"])[0] in ("1", "true", "yes")
+            return self._json({"ok": True, **workspace.search_files(proj, q, search_content=content_flag)})
+
+        if path == "/api/problems":
+            proj = (query.get("path") or [""])[0]
+            return self._json({"ok": True, **runner.check_syntax(proj)})
+
+        if path == "/api/history":
+            rel = (query.get("path") or [""])[0]
+            return self._json({"ok": True, "items": studio_db.list_file_versions(rel)})
+
+        if path == "/api/templates":
+            return self._json({"ok": True, "items": templates.list_templates()})
+
+        if path == "/api/agent/jobs":
+            proj = (query.get("project") or [""])[0] or None
+            return self._json({"ok": True, "items": background_agent.list_jobs(project=proj)})
+
+        if path == "/api/chat-sessions":
+            return self._json({"ok": True, "items": studio_db.list_chat_sessions()})
+
+        if path == "/api/chat-session":
+            sid = (query.get("id") or [""])[0]
+            sess = studio_db.get_chat_session(sid)
+            return self._json({"ok": True, "session": sess} if sess else {"ok": False, "error": "Khong tim thay phien chat"}, 200 if sess else 404)
+
         return self._err("Khong tim thay API: %s" % path, 404)
 
     # ---------- API POST ----------
@@ -425,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/settings":
             patch = {}
-            for k in ("base_url", "model", "temperature", "max_tokens", "system_prompt", "stream", "models"):
+            for k in ("base_url", "model", "temperature", "max_tokens", "system_prompt", "stream", "models", "timeout"):
                 if k in data:
                     patch[k] = data[k]
             if data.get("api_key"):
@@ -601,15 +655,58 @@ class Handler(BaseHTTPRequestHandler):
                 return self._err(e)
             return self._json({"ok": True, "result": res})
 
+        if path == "/api/copy":
+            return self._json({"ok": True, **workspace.copy_item(data.get("path", ""), data.get("dstPath", ""))})
+
+        if path == "/api/move":
+            return self._json({"ok": True, **workspace.move_item(data.get("path", ""), data.get("dstPath", ""))})
+
+        if path == "/api/history/restore":
+            vid = data.get("id")
+            ver = studio_db.get_file_version(vid)
+            if not ver:
+                return self._err("Khong tim thay phien ban file", 404)
+            info = workspace.write_file(ver["path"], ver["content"], binary=False, note="before_restore")
+            return self._json({"ok": True, **info, "restored_from": ver["id"]})
+
+        if path == "/api/project-rename":
+            return self._json({"ok": True, **workspace.rename_project(data.get("oldName", ""), data.get("newName", ""))})
+
+        if path == "/api/project-duplicate":
+            return self._json({"ok": True, **workspace.duplicate_project(data.get("name", ""), data.get("newName"))})
+
+        if path == "/api/template-apply":
+            return self._json({"ok": True, **templates.apply_template(data.get("template", ""), data.get("project", "website"))})
+
+        if path == "/api/agent/retry":
+            return self._json({"ok": True, "job": background_agent.retry(str(data.get("id") or ""))})
+
+        if path == "/api/agent/continue":
+            return self._json({"ok": True, "job": background_agent.continue_job(str(data.get("id") or ""), data.get("note", ""))})
+
+        if path == "/api/chat-session":
+            studio_db.save_chat_session(data.get("id"), data.get("title"), data.get("messages"), data.get("project", ""))
+            return self._json({"ok": True})
+
+        if path == "/api/chat-session/delete":
+            return self._json({"ok": studio_db.delete_chat_session(data.get("id", ""))})
+
         return self._err("Khong tim thay API: %s" % path, 404)
 
     # ---------- upload (raw body) ----------
     def _upload(self, query):
-        rel = (query.get("path") or [""])[0]
-        name = os.path.basename((query.get("name") or ["upload.bin"])[0])
-        if not name:
-            return self._err("Thieu ten file")
-        target_rel = (rel.rstrip("/") + "/" + name) if rel else name
+        rel = (query.get("path") or [""])[0].strip().replace("\\", "/").strip("/")
+        rel_sub = (query.get("rel_path") or [""])[0].strip().replace("\\", "/").lstrip("/")
+        if rel_sub and ".." not in rel_sub.split("/"):
+            clean_parts = [p for p in rel_sub.split("/") if p and p not in (".", "..")]
+            if not clean_parts or not security.is_safe_upload_name(clean_parts[-1]):
+                return self._err("Ten file khong hop le")
+            target_rel = (rel + "/" + "/".join(clean_parts)) if rel else "/".join(clean_parts)
+        else:
+            name = os.path.basename((query.get("name") or ["upload.bin"])[0])
+            if not security.is_safe_upload_name(name):
+                return self._err("Thieu hoac sai ten file")
+            target_rel = (rel + "/" + name) if rel else name
         raw = self._body()
         if len(raw) > 32 * 1024 * 1024:
             return self._err("File qua lon (toi da 32MB)")
@@ -798,6 +895,7 @@ def main():
             except ValueError: pass
 
     os.makedirs(EXPORT_DIR, exist_ok=True)
+    studio_db.init_db()
     os.makedirs(config.PROJECTS_DIR, exist_ok=True)
     if not os.listdir(config.PROJECTS_DIR):
         workspace.ensure_project("demo")
@@ -820,7 +918,7 @@ def main():
                     'border:1px solid #334155;border-radius:20px;padding:32px;box-shadow:0 20px 60px rgba(0,0,0,.45)}'
                     'h1{margin:0 0 12px;color:#38bdf8}p{color:#cbd5e1;line-height:1.6}</style>\n'
                     '</head>\n<body><div class="box">'
-                    '<h1>HuyDaiXu CoderX v3.2.0</h1>'
+                    '<h1>HUYDAIXUVN CODERX VIP AI v4.0</h1>'
                     '<p>Trang demo mac dinh da san sang. Hay nhan AI: <b>"Update file index.html sieu dep"</b> '
                     'hoac bam <b>Tao full web mau</b> de AI tu viet full code!</p>'
                     '</div></body>\n</html>\n'
@@ -834,7 +932,7 @@ def main():
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     url = "http://localhost:%d" % port
-    print("\nHuyDaiXu CoderX %s | bind %s:%s" % (VERSION, host, port), flush=True)
+    print("\nHUYDAIXUVN CODERX VIP AI %s | bind %s:%s" % (VERSION, host, port), flush=True)
     if not no_open:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     _keep_alive(port)

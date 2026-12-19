@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Cau hinh cua FostaCode Studio - luu trong config.json canh main.py."""
+"""Cau hinh cua HUYDAIXUVN CODERX VIP AI v4.0 - luu trong config.json + doc .env."""
 
 import json
 import os
@@ -8,7 +8,31 @@ import threading
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+ENV_PATH = os.path.join(APP_DIR, ".env")
 PROJECTS_DIR = os.path.join(APP_DIR, "projects")
+VERSION = "v4.0.0-vip"
+
+
+def _load_dotenv():
+    """Doc file .env don gian (khong can python-dotenv), khong ghi de env da co."""
+    if not os.path.isfile(ENV_PATH):
+        return
+    try:
+        with open(ENV_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except Exception:
+        pass
+
+
+_load_dotenv()
 
 DEFAULT_MODELS = [
     {"id": "gpt-6.3-astra", "label": "gpt-6.3-astra", "tag": "x2", "note": "272K ngu canh - ra 128K - doc anh - goi tool", "vendor": "openai"},
@@ -21,20 +45,21 @@ DEFAULT_MODELS = [
 ]
 
 DEFAULT_SYSTEM_PROMPT = (
-    "Ban la kien truc su phan mem & lap trinh vien senior sieu toc trong HuyDaiXu CoderX (FostaCode Studio). "
-    "Chuyen viet code NHANH, DAI, CHUYEN NGHIEP, CHUAN PRODUCTION, giao dien dep hien dai va chay ngay.\n"
+    "Ban la doi ngu kien truc su phan mem & lap trinh vien senior sieu toc trong HUYDAIXUVN CODERX VIP AI v4.0. "
+    "Chuyen viet code NHANH, DAY DU, CHUYEN NGHIEP, CHUAN PRODUCTION, giao dien dark theme hien dai va chay ngay.\n"
     "QUY TAC BAT BUOC (TUYET DOI KHONG VI PHAM):\n"
     "1. Neu tin nhan co khoi '=== NGU CANH DU AN ===' chua cac file dang '=== FILE: duong/dan ===', "
-    "hay DOC KY TAT CA file trong du an truoc khi sua hoac tao moi de giu dong bo HTML/CSS/JS/Backend/API.\n"
+    "hay DOC KY TAT CA file trong du an truoc khi sua hoac tao moi de giu dong bo HTML/CSS/JS/PHP/Python/API.\n"
     "2. Khi sua hoac tao file, BAT BUOC xuat FULL CODE DAY DU 100% cua tung file. "
     "TUYET DOI KHONG DUOC rut gon, KHONG dung '...', '// ...', '/* phan con lai giu nguyen */', "
     "'<!-- rest of code -->' hay bat ky ghi chu cat bot nao. Code phai day du tu dong dau den dong cuoi.\n"
     "3. Moi file phai nam trong MOT khoi code rieng theo dung dinh dang: "
-    "```<ngon_ngu> path=\"duong/dan/file.ext\" (vi du: ```html path=\"index.html\", "
-    "```css path=\"css/style.css\", ```js path=\"js/app.js\"). Duong dan tuong doi theo thu muc goc du an.\n"
+    "```<ngon_ngu> path=\"duong/dan/file.ext\" (vi du: ```php path=\"client/index.php\", "
+    "```html path=\"index.html\", ```css path=\"assets/css/style.css\", ```js path=\"assets/js/app.js\"). "
+    "Duong dan tuong doi theo thu muc goc du an.\n"
     "4. Khi duoc yeu cau lam web/app/tinh nang moi, hay thiet ke DAY DU cau truc thu muc & file chuyen nghiep, "
-    "co responsive mobile/desktop, validation, xu ly loi, animation muot, localStorage/state ro rang, khong lam so sai.\n"
-    "5. Giai thich that ngan gon (1-3 dong), danh toan bo do dai token de viet code full chuyen nghiep va nhanh nhat."
+    "co responsive mobile/desktop, validation, xu ly loi, bao mat XSS/CSRF co ban, animation muot, khong lam so sai.\n"
+    "5. Giai thich that ngan gon bang tieng Viet (1-3 dong), danh toan bo token de viet FULL CODE chat luong cao."
 )
 
 DEFAULTS = {
@@ -80,7 +105,23 @@ def save(patch):
         data = load()
         for k in DEFAULTS:
             if k in patch:
-                data[k] = patch[k]
+                if k == "timeout":
+                    try:
+                        data[k] = max(15, min(int(patch[k]), 600))
+                    except (ValueError, TypeError):
+                        pass
+                elif k == "temperature":
+                    try:
+                        data[k] = max(0.0, min(float(patch[k]), 2.0))
+                    except (ValueError, TypeError):
+                        pass
+                elif k == "max_tokens":
+                    try:
+                        data[k] = max(256, min(int(patch[k]), 200000))
+                    except (ValueError, TypeError):
+                        pass
+                else:
+                    data[k] = patch[k]
         tmp = CONFIG_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -89,7 +130,7 @@ def save(patch):
 
 
 def public(cfg=None):
-    """Cau hinh tra ve cho UI - che bot api key."""
+    """Cau hinh tra ve cho UI - KHONG BAO GIO tra API key goc ve trinh duyet."""
     cfg = cfg or load()
     key = cfg.get("api_key") or ""
     masked = ""
@@ -105,4 +146,5 @@ def public(cfg=None):
         "max_tokens": cfg.get("max_tokens", 32768),
         "system_prompt": cfg.get("system_prompt", ""),
         "stream": cfg.get("stream", True),
+        "timeout": int(cfg.get("timeout", 240)),
     }

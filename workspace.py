@@ -11,6 +11,7 @@ import time
 import zipfile
 
 import config
+import studio_db
 
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".idea", ".vscode", "__pypackages__"}
 MAX_READ = 2 * 1024 * 1024          # 2MB cho 1 file
@@ -101,11 +102,17 @@ def tree(rel="", limit=MAX_TREE_NODES):
                     size = os.path.getsize(full)
                 except OSError:
                     size = 0
+                try:
+                    mtime = int(os.path.getmtime(full))
+                except OSError:
+                    mtime = 0
                 out.append({
                     "name": name,
                     "path": rel_of(full),
                     "type": "file",
                     "size": size,
+                    "mtime": mtime,
+                    "ext": os.path.splitext(name)[1].lower(),
                     "lang": lang_of(name),
                 })
             if count[0] >= limit:
@@ -143,8 +150,15 @@ def read_file(rel):
     }
 
 
-def write_file(rel, content, binary=False):
+def write_file(rel, content, binary=False, note="before_write"):
     path = safe_path(rel)
+    rp = rel_of(path)
+    if os.path.isfile(path) and not binary:
+        try:
+            with open(path, "rb") as old_f:
+                studio_db.save_file_version(rp, old_f.read(), note=note)
+        except Exception:
+            pass
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if binary:
         raw = base64.b64decode(content or "")
@@ -152,7 +166,7 @@ def write_file(rel, content, binary=False):
         raw = (content or "").encode("utf-8")
     with open(path, "wb") as f:
         f.write(raw)
-    return {"path": rel_of(path), "size": len(raw)}
+    return {"path": rp, "size": len(raw)}
 
 
 def mkdir(rel):
@@ -179,6 +193,11 @@ def delete(rel):
     if os.path.isdir(path):
         shutil.rmtree(path)
     elif os.path.exists(path):
+        try:
+            with open(path, "rb") as old_f:
+                studio_db.save_file_version(rel_of(path), old_f.read(), note="before_delete")
+        except Exception:
+            pass
         os.remove(path)
     return {"deleted": rel}
 
@@ -579,3 +598,121 @@ def make_zip(rel=""):
                     except OSError:
                         continue
     return zip_path, os.path.basename(zip_path)
+
+
+def copy_item(rel, dst_rel):
+    """Sao chep file hoac thu muc ben trong projects/."""
+    src = safe_path(rel)
+    dst = safe_path(dst_rel)
+    if not os.path.exists(src):
+        raise ValueError("Khong tim thay file/thu muc nguon")
+    if os.path.abspath(src) == os.path.abspath(dst):
+        raise ValueError("Duong dan dich trung duong dan nguon")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.isdir(src):
+        if os.path.realpath(dst).startswith(os.path.realpath(src) + os.sep):
+            raise ValueError("Khong the sao chep thu muc vao chinh no")
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+    else:
+        shutil.copy2(src, dst)
+    return {"from": rel_of(src), "to": rel_of(dst)}
+
+
+def move_item(rel, dst_rel):
+    """Di chuyen file hoac thu muc ben trong projects/."""
+    src = safe_path(rel)
+    dst = safe_path(dst_rel)
+    if not os.path.exists(src):
+        raise ValueError("Khong tim thay file/thu muc nguon")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.isdir(src) and os.path.realpath(dst).startswith(os.path.realpath(src) + os.sep):
+        raise ValueError("Khong the di chuyen thu muc vao chinh no")
+    shutil.move(src, dst)
+    return {"from": rel_of(src), "to": rel_of(dst)}
+
+
+def rename_project(old_name, new_name):
+    old_name = (old_name or "").strip().replace("\\", "/")
+    new_name = _safe_project_name(new_name)
+    if not old_name or "/" in old_name or old_name in (".", ".."):
+        raise ValueError("Ten du an cu khong hop le")
+    root = projects_root()
+    src = safe_path(old_name)
+    dst = safe_path(new_name)
+    if os.path.dirname(src) != root or not os.path.isdir(src):
+        raise ValueError("Du an khong ton tai")
+    if os.path.exists(dst):
+        raise ValueError("Ten du an moi da ton tai")
+    os.replace(src, dst)
+    return {"from": old_name, "to": new_name, **detect_category(new_name)}
+
+
+def duplicate_project(name, new_name=None):
+    name = (name or "").strip().replace("\\", "/")
+    if not name or "/" in name or name in (".", ".."):
+        raise ValueError("Ten du an khong hop le")
+    root = projects_root()
+    src = safe_path(name)
+    if os.path.dirname(src) != root or not os.path.isdir(src):
+        raise ValueError("Du an khong ton tai")
+    base_new = _safe_project_name(new_name or (name + "-copy"))
+    cand = base_new
+    i = 1
+    while os.path.exists(os.path.join(root, cand)):
+        i += 1
+        cand = "%s-%d" % (base_new, i)
+    dst = safe_path(cand)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*IGNORE_DIRS))
+    return {"from": name, "project": cand, **detect_category(cand)}
+
+
+def search_files(project_rel, query, search_content=False, limit=120):
+    """Tim file theo ten hoac tim chuoi ben trong noi dung source code."""
+    q = (query or "").strip()
+    if not q:
+        return {"project": project_rel, "query": "", "items": []}
+    ql = q.lower()
+    base = safe_path(project_rel)
+    if not os.path.isdir(base):
+        raise ValueError("Khong tim thay thu muc du an")
+
+    items = []
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rp = rel_of(full)
+            if not search_content:
+                if ql in fn.lower() or ql in rp.lower():
+                    try:
+                        sz = os.path.getsize(full)
+                    except OSError:
+                        sz = 0
+                    items.append({"path": rp, "name": fn, "size": sz, "lang": lang_of(fn), "line": 0, "snippet": ""})
+            else:
+                try:
+                    sz = os.path.getsize(full)
+                except OSError:
+                    continue
+                if not _looks_text(fn, sz):
+                    continue
+                try:
+                    with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                        for idx, line in enumerate(f, 1):
+                            if ql in line.lower():
+                                items.append({
+                                    "path": rp,
+                                    "name": fn,
+                                    "size": sz,
+                                    "lang": lang_of(fn),
+                                    "line": idx,
+                                    "snippet": line.strip()[:180],
+                                })
+                                if len(items) >= limit:
+                                    return {"project": rel_of(base), "query": q, "items": items}
+                                break
+                except OSError:
+                    continue
+            if len(items) >= limit:
+                return {"project": rel_of(base), "query": q, "items": items}
+    return {"project": rel_of(base), "query": q, "items": items}

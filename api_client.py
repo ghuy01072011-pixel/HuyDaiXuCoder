@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Client goi API chuan OpenAI (chat completions) - chi dung thu vien chuan."""
+"""Client goi API chuan OpenAI (chat completions) - chi dung thu vien chuan.
+Ho tro streaming, thinking/reasoning_content, vision, retry nhe khi 429/502/503/504."""
 
 import json
 import re
 import ssl
+import time
 import urllib.error
 import urllib.request
 
-# Ky tu surrogate UTF-16 "mo coi" (khong co cap) - thuong lot vao payload khi
-# frontend (JS, chuoi UTF-16) cat (slice) mot chuoi dung giua 1 emoji 4-byte
-# (vd 📢 🔊), tao ra 1 surrogate le. JSON.stringify() o trinh duyet van cho
-# qua duoi dang \udXXX, json.loads() o Python cung chap nhan no vao thang
-# chuoi str - nhung .encode("utf-8") sau do se nem UnicodeEncodeError
-# ("surrogates not allowed"). Thay the bang U+FFFD truoc khi encode de khong
-# bao gio crash o day nua, du loi nam o dau phia truoc.
+import security
+
 _LONE_SURROGATE_RE = re.compile(u"[\ud800-\udfff]")
 
 
@@ -31,9 +28,9 @@ def _desurrogate(obj):
 class ApiError(Exception):
     def __init__(self, message, status=0, body=""):
         super().__init__(message)
-        self.message = message
+        self.message = security.redact(message)
         self.status = status
-        self.body = body
+        self.body = security.redact(body)
 
 
 def _join(base, path):
@@ -45,12 +42,12 @@ def _join(base, path):
     return base + path
 
 
-def _request(url, api_key, data=None, timeout=60, method=None):
+def _request(url, api_key, data=None, timeout=60, method=None, retries=1):
     headers = {
         "Authorization": "Bearer " + (api_key or ""),
         "Content-Type": "application/json",
         "Accept": "application/json",
-        "User-Agent": "FostaCodeStudio/1.0",
+        "User-Agent": "HuyDaiXuCoderX/4.0",
     }
     body = None
     if data is not None:
@@ -58,26 +55,38 @@ def _request(url, api_key, data=None, timeout=60, method=None):
         try:
             body = text.encode("utf-8")
         except UnicodeEncodeError:
-            # phong khi con sot lai surrogate o dang khac (vd da ghep cap
-            # nhung sai thu tu) - khong de crash, cu thay the va gui tiep.
             body = text.encode("utf-8", "replace")
-    req = urllib.request.Request(url, data=body, headers=headers, method=method or ("POST" if body else "GET"))
     ctx = ssl.create_default_context()
-    try:
-        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
-    except urllib.error.HTTPError as e:
-        raw = b""
+    last_err = None
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(
+            url, data=body, headers=headers,
+            method=method or ("POST" if body else "GET"),
+        )
         try:
-            raw = e.read()
-        except Exception:
-            pass
-        text = raw.decode("utf-8", "replace")
-        msg = _human_error(e.code, text)
-        raise ApiError(msg, e.code, text)
-    except urllib.error.URLError as e:
-        raise ApiError("Khong ket noi duoc toi API: %s" % getattr(e, "reason", e), 0, "")
-    except Exception as e:
-        raise ApiError("Loi goi API: %s" % e, 0, "")
+            return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        except urllib.error.HTTPError as e:
+            raw = b""
+            try:
+                raw = e.read()
+            except Exception:
+                pass
+            text = raw.decode("utf-8", "replace")
+            msg = _human_error(e.code, text)
+            last_err = ApiError(msg, e.code, text)
+            if e.code in (429, 502, 503, 504) and attempt < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise last_err
+        except urllib.error.URLError as e:
+            last_err = ApiError("Khong ket noi duoc toi API: %s" % getattr(e, "reason", e), 0, "")
+            if attempt < retries:
+                time.sleep(1.0)
+                continue
+            raise last_err
+        except Exception as e:
+            raise ApiError("Loi goi API: %s" % security.redact(str(e)), 0, "")
+    raise last_err
 
 
 def _human_error(code, text):
@@ -109,13 +118,13 @@ def _human_error(code, text):
     else:
         head = "API tra loi %d" % code
     if detail:
-        head += ": " + detail.splitlines()[0][:400]
+        head += ": " + security.redact(detail.splitlines()[0][:400])
     return head
 
 
 def list_models(cfg):
     url = _join(cfg.get("base_url"), "/models")
-    resp = _request(url, cfg.get("api_key"), timeout=30)
+    resp = _request(url, cfg.get("api_key"), timeout=min(int(cfg.get("timeout", 30)), 45), retries=1)
     raw = resp.read().decode("utf-8", "replace")
     try:
         obj = json.loads(raw)
@@ -140,26 +149,27 @@ def _guess_vendor(model_id):
         return "google"
     if "llama" in m or "meta" in m:
         return "meta"
-    if "gpt" in m or "o1" in m or "o3" in m or "codex" in m:
+    if "deepseek" in m:
+        return "deepseek"
+    if "gpt" in m or "o1" in m or "o3" in m or "o4" in m or "codex" in m:
         return "openai"
     return "other"
 
 
-def chat(cfg, messages, model=None, temperature=None, max_tokens=None, stream=False, stop_flag=None):
-    """Goi chat completions. Neu stream=True -> generator yield dict {"delta": str}."""
-
+def chat(cfg, messages, model=None, temperature=None, max_tokens=None, stream=False, stop_flag=None, timeout=None):
+    """Goi chat completions. Neu stream=True -> generator yield dict {"delta": str} / {"thinking": str}."""
     payload = {
         "model": model or cfg.get("model"),
         "messages": messages,
-        "temperature": float(temperature if temperature is not None else cfg.get("temperature", 0.3)),
-        "max_tokens": int(max_tokens or cfg.get("max_tokens", 8192)),
+        "temperature": float(temperature if temperature is not None else cfg.get("temperature", 0.25)),
+        "max_tokens": int(max_tokens or cfg.get("max_tokens", 32768)),
         "stream": bool(stream),
     }
     url = _join(cfg.get("base_url"), "/chat/completions")
-    timeout = int(cfg.get("timeout", 180))
+    use_timeout = max(15, min(int(timeout or cfg.get("timeout", 240)), 600))
 
     if not stream:
-        resp = _request(url, cfg.get("api_key"), data=payload, timeout=timeout)
+        resp = _request(url, cfg.get("api_key"), data=payload, timeout=use_timeout, retries=1)
         raw = resp.read().decode("utf-8", "replace")
         try:
             obj = json.loads(raw)
@@ -168,7 +178,7 @@ def chat(cfg, messages, model=None, temperature=None, max_tokens=None, stream=Fa
         text, usage, finish_reason = _extract_text(obj)
         return {"text": text, "usage": usage, "raw": obj, "finish_reason": finish_reason}
 
-    resp = _request(url, cfg.get("api_key"), data=payload, timeout=timeout)
+    resp = _request(url, cfg.get("api_key"), data=payload, timeout=use_timeout, retries=1)
     return _stream_iter(resp, stop_flag)
 
 
@@ -176,7 +186,6 @@ def _extract_text(obj):
     usage = obj.get("usage") if isinstance(obj, dict) else None
     choices = obj.get("choices") if isinstance(obj, dict) else None
     if not choices:
-        # mot so API tra ve kieu responses / messages
         if isinstance(obj, dict):
             if isinstance(obj.get("output_text"), str):
                 return obj["output_text"], usage, None
@@ -191,24 +200,12 @@ def _extract_text(obj):
         content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
     if not content:
         content = c.get("text") or ""
-    # finish_reason == "length" nghia la API da CAT NGANG cau tra loi vi cham
-    # gioi han max_tokens - khong phai AI tu y tra loi xong. Phai bao cho phia
-    # frontend biet de TU DONG hoi AI viet tiep, thay vi tuong nham la da xong
-    # (gay ra loi: file/code bi cat dang do, app lai bao "Hoan tat").
     finish_reason = c.get("finish_reason")
     return content or "", usage, finish_reason
 
 
 def _stream_iter(resp, stop_flag=None):
-    """Doc SSE, yield {"delta": "..."} va cuoi cung {"usage": ..., "finish_reason": ...}.
-
-    finish_reason == "length" nghia la server da CAT NGANG cau tra loi vi cham
-    gioi han max_tokens (khong phai AI tu bao xong). Truoc day gia tri nay bi
-    bo qua hoan toan ("pass") nen frontend khong the biet duoc, dan den hieu
-    nham la AI da tra loi/viet xong tron ven roi coi nhu hoan tat, trong khi
-    thuc ra file/code dang bi viet do dang.
-    """
-
+    """Doc SSE, yield {'thinking': ...}, {'delta': ...}, cuoi cung {'usage': ..., 'finish_reason': ...}."""
     usage = None
     finish_reason = None
     while True:
@@ -221,12 +218,9 @@ def _stream_iter(resp, stop_flag=None):
         if not line:
             break
         line = line.decode("utf-8", "replace").strip()
-        if not line:
-            continue
-        if line.startswith(":"):
+        if not line or line.startswith(":"):
             continue
         if not line.startswith("data:"):
-            # mot so server tra JSON thang khong qua SSE
             maybe = line.strip()
             if maybe.startswith("{"):
                 try:
@@ -257,6 +251,9 @@ def _stream_iter(resp, stop_flag=None):
             continue
         ch = choices[0] or {}
         delta = ch.get("delta") or {}
+        thinking = delta.get("reasoning_content") or delta.get("thinking")
+        if thinking:
+            yield {"thinking": thinking}
         piece = delta.get("content")
         if isinstance(piece, list):
             piece = "".join(p.get("text", "") for p in piece if isinstance(p, dict))

@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 
+import security
 import workspace
 
 IS_WIN = sys.platform.startswith("win")
@@ -224,7 +225,7 @@ def open_session(rel_cwd="", init_cmd=None):
         cwd = workspace.projects_root()
     os.makedirs(cwd, exist_ok=True)
 
-    env = dict(os.environ)
+    env = security.sanitize_env()
     env["PYTHONIOENCODING"] = "utf-8"
     env["TERM"] = env.get("TERM") or "xterm-256color"
 

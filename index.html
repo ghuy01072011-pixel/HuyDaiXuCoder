@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>HuyDaiXu CoderX</title>
+<title>HUYDAIXUVN CODERX VIP AI v4.0</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Cpath d='M22 18 L12 32 L22 46' stroke='%2358a6ff' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M42 18 L52 32 L42 46' stroke='%2364e6a0' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/vendor.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/vip-v4.css">
 </head>
 <body>
 <div id="app">
@@ -19,7 +20,7 @@
       </div>
       <div class="brand-txt">
         <b>HuyDaiXu</b><span>CoderX</span>
-        <em id="ver">v3.3.0</em>
+        <em id="ver">v4.0 VIP</em>
       </div>
     </div>
 
@@ -71,6 +72,9 @@
         <svg viewBox="0 0 24 24" width="22" height="22"><ellipse cx="12" cy="6" rx="8" ry="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
         <span class="act-dot" id="phpActDot" hidden></span>
       </button>
+      <button class="activity-btn" id="actTemplates" title="Mau du an (Templates)" data-tip="Templates">
+        <svg viewBox="0 0 24 24" width="21" height="21"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
       <div class="activity-spacer"></div>
       <button class="activity-btn" id="actExport" title="Xuat ZIP du an" data-tip="Xuat ZIP">
         <svg viewBox="0 0 24 24" width="21" height="21"><path d="M12 3v11m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -117,6 +121,7 @@
           <button class="mini" id="btnNewFile" title="File moi">+</button>
           <button class="mini" id="btnNewFolder" title="Thu muc moi">&#128193;</button>
           <button class="mini" id="btnUpload" title="Tai file len (hoac keo-tha file/anh vao cay thu muc)">&#8679;</button>
+          <button class="mini" id="btnUploadFolder" title="Tai ca thu muc len du an">&#128194;</button>
           <button class="mini" id="btnImportZip" title="Nhap ZIP - tu giai nen thanh 1 du an, tu xep danh muc">
             &#128230; ZIP
           </button>
@@ -128,6 +133,14 @@
         <span class="status-pill" id="aiProjectStatus">dang tao...</span>
         <button class="mini danger" id="btnAiProjectStop">Dung</button>
       </div>
+      <div class="vip-search-box">
+        <div class="vip-search-row">
+          <input type="text" class="vip-search-input" id="vipSearchInput" placeholder="Tim file / noi dung code...">
+          <button type="button" class="mini" id="vipSearchMode" title="Chuyen che do tim Ten / Code">Ten</button>
+          <button type="button" class="mini" id="vipSearchClear" title="Xoa tim kiem">&#10005;</button>
+        </div>
+        <div class="vip-search-results" id="vipSearchResults" hidden></div>
+      </div>
       <div class="tree-drop" id="treeDropZone">
         <div class="tree" id="tree"></div>
         <div class="drop-overlay" id="treeDropHint">&#8681; Tha file / anh vao day de tai len du an</div>
@@ -136,6 +149,7 @@
         <a href="#" id="btnOpenFolder">Danh muc du an</a>
       </div>
       <input type="file" id="fileInput" multiple hidden>
+      <input type="file" id="folderInput" webkitdirectory directory multiple hidden>
       <input type="file" id="zipInput" accept=".zip" hidden>
       <input type="file" id="imgInput" accept="image/*" multiple hidden>
       <input type="file" id="externalFileInput" multiple hidden>
@@ -151,6 +165,8 @@
           <span class="save-state" id="saveState" title="Trang thai luu code"></span>
           <button class="mini save-btn" id="btnSaveFile" type="button" title="Luu file dang mo (Ctrl+S)">&#128190; Luu</button>
           <button class="mini save-btn" id="btnSaveAll" type="button" title="Luu tat ca file dang sua" hidden>&#128190; Luu het</button>
+          <button class="mini" id="btnFileHistory" type="button" title="Lich su phien ban & khoi phuc file">&#8634; Lich su</button>
+          <button class="mini" id="btnDownloadFile" type="button" title="Tai file dang mo">&#8681; Tai</button>
           <button class="mini zip-btn" id="btnImportZipBar" type="button" title="Upload file ZIP va tu giai nen vao du an">&#128230; Nhap ZIP</button>
         </div>
       </div>
@@ -160,7 +176,7 @@
           <div class="es-logo">
             <svg viewBox="0 0 64 64" width="72" height="72"><path d="M22 18 L12 32 L22 46" stroke="#58a6ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M42 18 L52 32 L42 46" stroke="#64e6a0" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
-          <h2>HuyDaiXu CoderX</h2>
+          <h2>HUYDAIXUVN CODERX VIP AI v4.0</h2>
           <p>Chon 1 file o cay thu muc ben trai, hoac mo chat AI de bat dau.</p>
           <div class="es-keys">
             <span><b>Ctrl S</b> luu</span>
@@ -175,6 +191,8 @@
           <div class="term-tabs">
             <button class="term-tab active" data-panel="out" id="termTabOut">TERMINAL</button>
             <button class="term-tab" data-panel="shell" id="termTabShell">SHELL &#9679;</button>
+            <button class="term-tab" data-panel="problems" id="termTabProblems">PROBLEMS <span id="problemsBadge">0</span></button>
+            <button class="term-tab" data-panel="tasks" id="termTabTasks">AI TASKS</button>
           </div>
           <div class="term-actions" id="termActionsOut">
             <span class="status-pill" id="termStatus">san sang</span>
@@ -188,6 +206,12 @@
             <button class="mini" id="btnAgentStop" hidden>Dung agent</button>
             <button class="mini" id="btnClearTerm">Xoa</button>
           </div>
+          <div class="term-actions" id="termActionsProblems" hidden>
+            <button class="mini accent" id="btnRefreshProblems" type="button">&#8635; Kiem tra lai</button>
+          </div>
+          <div class="term-actions" id="termActionsTasks" hidden>
+            <button class="mini accent" id="btnRefreshTasks" type="button">&#8635; Lam moi</button>
+          </div>
           <div class="term-actions" id="termActionsShell" hidden>
             <span class="status-pill" id="shellStatus">chua mo</span>
             <button class="mini accent" id="btnShellNew">&#9654; Shell moi</button>
@@ -196,6 +220,8 @@
           </div>
         </div>
         <pre class="term-body" id="termBody"><span class="dim">Chua chay gi. Mo 1 file roi bam Chay (Ctrl+Enter).</span></pre>
+        <div class="vip-panel-list" id="problemsWrap" hidden><div id="problemsList"><span class="dim">Bam Kiem tra lai de quet loi cu phap Python/JSON/JS/PHP.</span></div></div>
+        <div class="vip-panel-list" id="tasksWrap" hidden><div id="tasksList"><span class="dim">Chua co tac vu AI nen nao.</span></div></div>
         <div class="shell-wrap" id="shellWrap" hidden>
           <pre class="term-body shell-output" id="shellOutput"><span class="dim">Bam "Shell moi" de mo 1 terminal that - go hoac dan lenh vao o duoi, Enter de chay. cd giua cac lenh van giu nguyen nhu terminal that.</span></pre>
           <textarea class="shell-input" id="shellInput" rows="1" placeholder="go hoac dan lenh vao day... (Enter chay, Shift+Enter xuong dong, dan nhieu dong se chay luon)" spellcheck="false"></textarea>
@@ -290,7 +316,7 @@
       </button>
       <span class="sb-seg" id="sbLang">Plain Text</span>
       <span class="sb-seg">UTF-8</span>
-      <span class="sb-seg sb-ver" id="sbVer">FostaCode Studio</span>
+      <span class="sb-seg sb-ver" id="sbVer">HUYDAIXUVN CODERX VIP AI v4.0</span>
     </div>
   </footer>
 
@@ -331,6 +357,9 @@
             <input id="setMax" type="number" step="256" min="256" max="200000">
           </label>
         </div>
+        <label class="field"><span>Timeout API (giay, 15 - 600)</span>
+          <input id="setTimeout" type="number" step="5" min="15" max="600" value="240">
+        </label>
 
         <label class="field">
           <span>System prompt</span>
@@ -433,12 +462,21 @@
       <div class="preview-head">
         <b>Website Preview</b>
         <div class="preview-actions">
+          <button class="mini vip-dev-btn active" data-preview-dev="desktop" type="button">Desktop</button>
+          <button class="mini vip-dev-btn" data-preview-dev="tablet" type="button">Tablet</button>
+          <button class="mini vip-dev-btn" data-preview-dev="mobile" type="button">Mobile</button>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#cbd5e1;margin:0 4px">
+            <input type="checkbox" id="chkLiveReload" checked> Live
+          </label>
+          <button class="mini" id="btnPreviewFull" type="button">&#10530; Toan man hinh</button>
           <button class="mini" id="btnPreviewReload" type="button">&#8635; Tai lai</button>
           <button class="mini" id="btnPreviewExternal" type="button">&#8599; Tab moi</button>
           <button class="mini danger" id="btnPreviewClose" type="button">&#10005; Dong</button>
         </div>
       </div>
-      <iframe id="previewFrame" title="Website preview" sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups" src="about:blank"></iframe>
+      <div class="preview-stage desktop" id="previewStage">
+        <iframe id="previewFrame" title="Website preview" sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-popups" src="about:blank"></iframe>
+      </div>
     </div>
   </div>
 
@@ -488,6 +526,39 @@
 <script src="/shell.js"></script>
 <script src="/agent-exec.js"></script>
 <script src="/agent-build.js"></script>
+<div class="modal-mask" id="templatesModal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Mau du an (Project Templates)</h3>
+        <button class="mini" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">Chon mot mau du an day du code de tao nhanh trong workspace.</p>
+        <div class="vip-tpl-grid" id="tplGrid"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Dong</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="historyModal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Lich su phien ban: <span id="histFileName"></span></h3>
+        <button class="mini" data-close>✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="vip-hist-list" id="histList"></div>
+        <div class="vip-diff-box" id="histDiffBox">Chon phien ban hoac bam Khoi phuc.</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>Dong</button>
+      </div>
+    </div>
+  </div>
+
 <script src="/mobile.js"></script>
+<script src="/vip-v4.js"></script>
 </body>
 </html>
