@@ -38,3 +38,9 @@ Mở `http://localhost:8688`.
 - AI viết nhanh hơn (`max_tokens=32768`, stream tốc độ trực tiếp), mặc định bật **🤖 Tự đọc file** và **⚡ Tự áp dụng** để tự đọc dự án & tự tạo thư mục/file mới với **FULL CODE không rút gọn**.
 - Tự động tạo `demo/index.html` mặc định khi dự án trống và có trang fallback thân thiện thay vì trả JSON lỗi 404.
 - **Auto-ping `/ping` mỗi 60 giây** ở cả server (`_keep_alive`, tự nhận `RENDER_EXTERNAL_URL` / `KEEP_ALIVE_URL` hoặc loopback) lẫn trình duyệt. Route `/ping` và `/api/ping` không yêu cầu `STUDIO_PASSWORD` nên có thể gắn thêm dịch vụ ngoài như **UptimeRobot** hoặc **cron-job.org** vào `https://<ten-app>.onrender.com/ping` để giữ Render không bị sleep.
+
+## Cập nhật v3.3.0
+- Bot viết code nhanh, dài, chuẩn production (`MAX_CONTINUE_LENGTH=16`, system prompt chuyên sâu không rút gọn).
+- Thanh công cụ editor thêm nút **💾 Lưu**, **💾 Lưu hết** và **📦 Nhập ZIP** (kéo-thả file `.zip` vào Explorer cũng tự mở hộp thoại giải nén). Tự động lưu code (auto-save sau 1.5s) để tránh mất code.
+- Cuộn thông minh trong khung chat: khi AI đang viết code, bạn kéo lên xem tin nhắn cũ **không bị giật ngược xuống**; có nút nổi **↓ Tin nhắn mới** để nhảy về cuối bất cứ lúc nào.
+- Khung hiển thị code AI to, rõ nét hơn (`14px`, tương phản cao, mở sẵn tới 35 dòng kèm nút **👁 Xem full code**).

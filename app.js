@@ -497,6 +497,11 @@
       renderTabs();
       const t = state.tabs.find((x) => x.path === state.active);
       if (t) t.content = editor.getValue();
+      updateSaveIndicator();
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = setTimeout(() => {
+        if (state.active && state.dirty[state.active]) saveFile(true);
+      }, 1500);
     });
   }
 
@@ -521,6 +526,7 @@
       el.title = t.path;
       box.appendChild(el);
     });
+    updateSaveIndicator();
   }
 
   async function openFile(path) {
@@ -577,15 +583,68 @@
     }
   }
 
-  async function saveFile() {
-    if (!state.active) return toast("Chua mo file nao", "warn");
+  let autoSaveTimer = null;
+  function updateSaveIndicator() {
+    const stEl = $("#saveState");
+    const btnAll = $("#btnSaveAll");
+    const dirtyPaths = Object.keys(state.dirty).filter((p) => state.dirty[p]);
+    if (btnAll) {
+      btnAll.hidden = dirtyPaths.length < 2;
+      if (dirtyPaths.length >= 2) btnAll.textContent = "💾 Luu het (" + dirtyPaths.length + ")";
+    }
+    if (!stEl) return;
+    if (!state.active) {
+      stEl.textContent = "";
+      stEl.className = "save-state";
+    } else if (state.dirty[state.active]) {
+      stEl.textContent = "● Chua luu";
+      stEl.className = "save-state dirty";
+    } else {
+      stEl.textContent = "✓ Da luu";
+      stEl.className = "save-state saved";
+    }
+  }
+
+  async function saveFile(silent) {
+    if (!state.active) {
+      if (!silent) toast("Chua mo file nao", "warn");
+      return;
+    }
     try {
-      await api("/api/file", { path: state.active, content: editor.getValue() });
+      const content = editor.getValue();
+      await api("/api/file", { path: state.active, content: content });
+      const curTab = state.tabs.find((x) => x.path === state.active);
+      if (curTab) curTab.content = content;
       state.dirty[state.active] = false;
       renderTabs();
       renderTree();
-      toast("Da luu " + state.active.split("/").pop(), "ok");
-    } catch (e) { toast(e.message, "bad"); }
+      updateSaveIndicator();
+      if (!silent) toast("Da luu " + state.active.split("/").pop(), "ok");
+    } catch (e) {
+      if (!silent) toast("Luu loi: " + e.message, "bad");
+    }
+  }
+
+  async function saveAllFiles() {
+    const dirtyTabs = state.tabs.filter((t) => state.dirty[t.path]);
+    if (!dirtyTabs.length) return toast("Tat ca file deu da duoc luu", "ok");
+    try {
+      const files = dirtyTabs.map((t) => ({
+        path: t.path,
+        content: t.path === state.active ? editor.getValue() : t.content,
+      }));
+      await api("/api/files-batch", { files: files });
+      dirtyTabs.forEach((t) => {
+        if (t.path === state.active) t.content = editor.getValue();
+        state.dirty[t.path] = false;
+      });
+      renderTabs();
+      renderTree();
+      updateSaveIndicator();
+      toast("Da luu " + dirtyTabs.length + " file!", "ok");
+    } catch (e) {
+      toast("Luu tat ca loi: " + e.message, "bad");
+    }
   }
 
   /* ---------------- run ---------------- */
@@ -937,7 +996,7 @@
   // Khoi code dai hon nguong nay se duoc THU GON mac dinh (chi hien 1 dong
   // tieu de + nut "Xem ma"), giong kieu Claude Code hien thi gon cac thay doi
   // file thay vi phoi nguyen khoi code dai ra chat - vua do mat, vua do lag.
-  const CODE_COLLAPSE_LINES = 12;
+  const CODE_COLLAPSE_LINES = 35;
 
   function renderCodeBlock(p) {
     const id = "cb" + Math.random().toString(36).slice(2, 8);
@@ -950,8 +1009,8 @@
          '<button data-writepath="' + id + '" data-path="' + esc(p.path) + '">&#128190; Ghi vao file</button>')
       : ('<button data-copy="' + id + '">Copy</button>' +
          '<button data-apply="' + id + '">Ap dung</button>');
-    const toggleLabelShow = "&#128065; Xem ma (" + lineCount + " dong)";
-    const toggleLabelHide = "&#128065; An ma";
+    const toggleLabelShow = "&#128065; Xem full code (" + lineCount + " dong)";
+    const toggleLabelHide = "&#128065; Thu gon";
     const toggleBtn = collapsible
       ? ('<button data-toggle-code="' + id + '" data-show="' + toggleLabelShow + '" data-hide="' + toggleLabelHide + '">' +
          toggleLabelShow + "</button>")
@@ -1220,6 +1279,20 @@
     return msgs;
   }
 
+  function isMessagesNearBottom() {
+    const m = $("#messages");
+    if (!m) return true;
+    return (m.scrollHeight - m.scrollTop - m.clientHeight) < 120;
+  }
+
+  function updateJumpBottomBtn() {
+    const btn = $("#btnJumpBottom");
+    if (!btn) return;
+    btn.hidden = isMessagesNearBottom();
+  }
+
+  let stickToBottom = true;
+
   async function send() {
     if (state.streaming) return;
     const input = $("#input");
@@ -1302,7 +1375,7 @@
     // === "length") khi dang viet 1 file/cau tra loi dai - khac voi mat mang,
     // day la lan "viet tiep" hop le (vd file rat dai, nhieu file) nen cho
     // nhieu luot hon rieng truoc khi dau hang.
-    const MAX_CONTINUE_LENGTH = 12;
+    const MAX_CONTINUE_LENGTH = 16;
     const baseMessages = buildMessages(text, finalContent);
 
     let acc = ""; // gom du lieu qua ca cac lan tu dong thu lai, khong bao gio bi mat
@@ -1372,15 +1445,25 @@
           const dec = new TextDecoder();
           let buf = "";
           let rafId = null;
+          stickToBottom = isMessagesNearBottom();
+          bub.innerHTML = '<span class="typing"><i></i><i></i><i></i></span> ' +
+            '<span class="dim stream-status">⚡ AI dang viet full code...</span>';
+          const statusEl = bub.querySelector(".stream-status");
           const scheduleLightRender = () => {
             if (rafId) return;
             rafId = requestAnimationFrame(() => {
               rafId = null;
               const elapsed = Math.max(0.2, (Date.now() - streamStartedAt) / 1000);
               const cps = Math.round(acc.length / elapsed);
-              bub.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>' +
-                '<span class="dim"> ⚡ AI dang viet full code... (' + acc.length + ' ky tu · ~' + cps + ' ky tu/s)</span>';
-              $("#messages").scrollTop = $("#messages").scrollHeight;
+              if (statusEl) {
+                statusEl.textContent = "⚡ AI dang viet full code... (" + acc.length.toLocaleString() + " ky tu · ~" + cps + " ky tu/s)";
+              }
+              if (stickToBottom && isMessagesNearBottom()) {
+                const m = $("#messages");
+                if (m) m.scrollTop = m.scrollHeight;
+              } else {
+                updateJumpBottomBtn();
+              }
             });
           };
           while (true) {
@@ -1414,8 +1497,16 @@
             }
           }
           if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+          const mBox = $("#messages");
+          const prevScrollTop = mBox ? mBox.scrollTop : 0;
+          const wasNearBottom = stickToBottom && isMessagesNearBottom();
           bub.innerHTML = acc ? renderMarkdown(acc) : '<span class="dim">(khong co noi dung tra ve)</span>';
           bindBubble(bub);
+          if (mBox) {
+            if (wasNearBottom) mBox.scrollTop = mBox.scrollHeight;
+            else mBox.scrollTop = prevScrollTop;
+          }
+          updateJumpBottomBtn();
         }
 
         clearInterval(watchdogId);
@@ -1690,6 +1781,10 @@
   async function uploadFilesToProject(files, destDir) {
     const list = Array.from(files || []);
     if (!list.length) return;
+    if (list.length === 1 && /\.zip$/i.test(list[0].name)) {
+      openZipModeModal(list[0]);
+      return;
+    }
     const dir = (destDir || state.project).replace(/\/+$/, "");
     let ok = 0, fail = 0;
     for (const f of list) {
@@ -1813,7 +1908,7 @@
   // tuong AI "khong tra ve code nao" va tu dung lai, trong khi thuc ra AI chi
   // moi bi cat giua chung chu chua het y. Day la nguyen nhan chinh gay ra loi
   // "du an mai khong hoan thien du bam Agent nhieu lan".
-  const CHAT_MAX_CONTINUE = 10;
+  const CHAT_MAX_CONTINUE = 16;
   // Phong ngua cho truong hop API khong tra ve finish_reason (mot so server
   // OpenAI-compatible bo truong nay): neu so dau ``` la LE thi tuc la con 1
   // khoi code dang mo do (bi cat giua chung), coi nhu van chua xong.
@@ -2349,6 +2444,28 @@
     const previewExternal = document.getElementById("btnPreviewExternal");
     if (previewExternal) previewExternal.onclick = () => { const f = document.getElementById("previewFrame"); if (f && f.src) window.open(f.src, "_blank", "noopener"); };
     $("#btnImportZip").onclick = () => $("#zipInput").click();
+    const btnZipBar = $("#btnImportZipBar");
+    if (btnZipBar) btnZipBar.onclick = () => $("#zipInput").click();
+    const btnSaveFile = $("#btnSaveFile");
+    if (btnSaveFile) btnSaveFile.onclick = () => saveFile(false);
+    const btnSaveAll = $("#btnSaveAll");
+    if (btnSaveAll) btnSaveAll.onclick = saveAllFiles;
+    const msgEl = $("#messages");
+    if (msgEl) {
+      msgEl.addEventListener("scroll", () => {
+        stickToBottom = isMessagesNearBottom();
+        updateJumpBottomBtn();
+      }, { passive: true });
+    }
+    const btnJump = $("#btnJumpBottom");
+    if (btnJump) {
+      btnJump.onclick = () => {
+        const m = $("#messages");
+        if (m) m.scrollTop = m.scrollHeight;
+        stickToBottom = true;
+        btnJump.hidden = true;
+      };
+    }
     $("#zipInput").onchange = (e) => {
       const f = (e.target.files || [])[0];
       e.target.value = "";

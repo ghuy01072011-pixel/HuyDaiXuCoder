@@ -28,7 +28,7 @@ import api_client, background_agent, config, phpinstaller, phpserver, ptyshell, 
 APP_DIR = config.APP_DIR
 STATIC_DIR = APP_DIR
 EXPORT_DIR = os.path.join(APP_DIR, "exports")
-VERSION = "v3.2.0-fast-full"
+VERSION = "v3.3.0-pro"
 START_TIME = time.time()
 PING_STATS = {"count": 0, "last_ok": None, "last_at": None, "last_error": "", "target": "", "interval": 60}
 

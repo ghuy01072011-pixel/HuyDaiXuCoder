@@ -19,7 +19,7 @@
       </div>
       <div class="brand-txt">
         <b>HuyDaiXu</b><span>CoderX</span>
-        <em id="ver">v3.2.0</em>
+        <em id="ver">v3.3.0</em>
       </div>
     </div>
 
@@ -118,7 +118,7 @@
           <button class="mini" id="btnNewFolder" title="Thu muc moi">&#128193;</button>
           <button class="mini" id="btnUpload" title="Tai file len (hoac keo-tha file/anh vao cay thu muc)">&#8679;</button>
           <button class="mini" id="btnImportZip" title="Nhap ZIP - tu giai nen thanh 1 du an, tu xep danh muc">
-            <span class="ico-wrap"><span class="ico-file ico-zip" data-label="ZIP"></span></span>
+            &#128230; ZIP
           </button>
           <button class="mini accent" id="btnAiProject" title="AI tu tao du an: nhap mo ta (prompt), AI tu thiet ke va viet hoan chinh code cho toan bo du an (nhieu file neu can)">&#10024;</button>
           <button class="mini" id="btnRefresh" title="Tai lai">&#8635;</button>
@@ -145,7 +145,15 @@
 
     <!-- ---- EDITOR ---- -->
     <section class="editor-area">
-      <div class="tabs" id="tabs"></div>
+      <div class="editor-bar">
+        <div class="tabs" id="tabs"></div>
+        <div class="editor-actions">
+          <span class="save-state" id="saveState" title="Trang thai luu code"></span>
+          <button class="mini save-btn" id="btnSaveFile" type="button" title="Luu file dang mo (Ctrl+S)">&#128190; Luu</button>
+          <button class="mini save-btn" id="btnSaveAll" type="button" title="Luu tat ca file dang sua" hidden>&#128190; Luu het</button>
+          <button class="mini zip-btn" id="btnImportZipBar" type="button" title="Upload file ZIP va tu giai nen vao du an">&#128230; Nhap ZIP</button>
+        </div>
+      </div>
       <div class="editor-wrap">
         <div id="editor"></div>
         <div class="empty-state" id="emptyState">
@@ -235,6 +243,8 @@
           </div>
         </div>
       </div>
+
+      <button class="jump-bottom-btn" id="btnJumpBottom" type="button" hidden>&#8595; Tin nhan moi</button>
 
       <div class="quick-row" id="quickRow">
         <button class="chip" data-q="Giai thich file nay lam gi">Giai thich file</button>
